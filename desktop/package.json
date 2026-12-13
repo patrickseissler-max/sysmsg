@@ -1,0 +1,17 @@
+{
+  "name": "syzmsg",
+  "productName": "SyZMsg",
+  "version": "1.0.0",
+  "description": "SyZMsg Messenger",
+  "author": "SyZ",
+  "main": "main.js",
+  "scripts": { "start": "electron .", "dist": "electron-builder --win --publish never" },
+  "devDependencies": { "electron": "^33.0.0", "electron-builder": "^25.1.8" },
+  "build": {
+    "appId": "de.syz.msg",
+    "files": ["main.js", "icon.png"],
+    "extraResources": [{ "from": "../www", "to": "www" }],
+    "win": { "target": "nsis", "icon": "icon.png" },
+    "nsis": { "artifactName": "SyZMsg-Setup.exe", "oneClick": true }
+  }
+}

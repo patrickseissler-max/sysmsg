@@ -1,0 +1,70 @@
+package de.syz.msg;
+
+import android.content.Context;
+import android.content.Intent;
+import android.content.MutableContextWrapper;
+import android.net.Uri;
+import android.webkit.*;
+
+import java.io.IOException;
+import java.util.HashMap;
+
+/** Die eine WebView mit der App. Sie gehört dem Prozess, nicht dem Fenster. */
+final class Motor {
+    static final String BASIS = "https://app.syzmsg.invalid/";
+    private static WebView web;
+    static MainActivity fenster;
+    static volatile boolean sichtbar;
+
+    static WebView web(Context c) {
+        if (web != null) return web;
+        Context app = c.getApplicationContext();
+        web = new WebView(new MutableContextWrapper(app));
+        WebSettings s = web.getSettings();
+        s.setJavaScriptEnabled(true);
+        s.setDomStorageEnabled(true);
+        s.setDatabaseEnabled(true);
+        s.setMediaPlaybackRequiresUserGesture(true);
+        s.setAllowFileAccess(false);
+        web.setBackgroundColor(0xFF0E1116);
+        web.addJavascriptInterface(new Bruecke(app), "Android");
+        web.setWebViewClient(new WebViewClient() {
+            @Override public WebResourceResponse shouldInterceptRequest(WebView v, WebResourceRequest r) {
+                Uri u = r.getUrl();
+                if (!"app.syzmsg.invalid".equals(u.getHost())) return null;
+                String p = u.getPath() == null || u.getPath().equals("/") ? "index.html" : u.getPath().substring(1);
+                String typ = p.endsWith(".js") ? "text/javascript" : p.endsWith(".css") ? "text/css" : p.endsWith(".png") ? "image/png" : "text/html";
+                try {
+                    return new WebResourceResponse(typ, "utf-8", app.getAssets().open("www/" + p));
+                } catch (IOException e) {
+                    return new WebResourceResponse("text/plain", "utf-8", 404, "Nicht gefunden", new HashMap<>(), null);
+                }
+            }
+            // fremde Links immer im normalen Browser, nie in der App
+            @Override public boolean shouldOverrideUrlLoading(WebView v, WebResourceRequest r) {
+                Uri u = r.getUrl();
+                if ("app.syzmsg.invalid".equals(u.getHost())) return false;
+                String sch = u.getScheme();
+                if ("https".equals(sch) || "http".equals(sch)) oeffne(app, u);
+                return true;
+            }
+        });
+        web.setWebChromeClient(new WebChromeClient() {
+            @Override public boolean onShowFileChooser(WebView v, ValueCallback<Uri[]> antwort, FileChooserParams p) {
+                if (fenster == null) return false;
+                fenster.waehle(antwort, p);
+                return true;
+            }
+            // target="_blank"
+            @Override public boolean onCreateWindow(WebView v, boolean dialog, boolean geste, android.os.Message m) { return false; }
+        });
+        web.loadUrl(BASIS);
+        web.resumeTimers();
+        return web;
+    }
+
+    static void oeffne(Context c, Uri u) {
+        try { c.startActivity(new Intent(Intent.ACTION_VIEW, u).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)); }
+        catch (Exception ignoriert) { }
+    }
+}

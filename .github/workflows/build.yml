@@ -1,0 +1,49 @@
+name: SyZMsg bauen
+on:
+  push: { branches: [main] }
+  workflow_dispatch:
+permissions:
+  contents: write
+jobs:
+  android:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with: { distribution: temurin, java-version: '17' }
+      - uses: gradle/actions/setup-gradle@v4
+        with: { gradle-version: '8.9' }
+      - name: Signaturschlüssel (falls als Secret hinterlegt)
+        env:
+          SIGNING_KEY: ${{ secrets.SIGNING_KEY }}
+        run: |
+          if [ -n "$SIGNING_KEY" ]; then
+            echo "$SIGNING_KEY" | base64 -d > "$RUNNER_TEMP/syz.jks"
+            echo "KEYSTORE_DATEI=$RUNNER_TEMP/syz.jks" >> "$GITHUB_ENV"
+          fi
+      - run: cd android && gradle --no-daemon assembleRelease
+      - run: cp android/app/build/outputs/apk/release/app-release.apk SyZMsg.apk
+      - uses: actions/upload-artifact@v4
+        with: { name: apk, path: SyZMsg.apk }
+  windows:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with: { node-version: 22 }
+      - run: npm install
+        working-directory: desktop
+      - run: npm run dist
+        working-directory: desktop
+      - uses: actions/upload-artifact@v4
+        with: { name: windows, path: desktop/dist/SyZMsg-Setup.exe }
+  veroeffentlichen:
+    needs: [android, windows]
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/download-artifact@v4
+        with: { merge-multiple: true }
+      - name: Download bereitstellen
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh release create "v1.0.${{ github.run_number }}" SyZMsg.apk SyZMsg-Setup.exe -R "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --title "SyZMsg 1.0.${{ github.run_number }}" --notes "Android (APK) und Windows"

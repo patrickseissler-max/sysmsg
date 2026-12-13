@@ -1,0 +1,69 @@
+<!DOCTYPE html>
+<html lang="de">
+<head>
+<meta charset="utf-8">
+<meta http-equiv="Content-Security-Policy" content="default-src 'self' file:; img-src 'self' file: blob: data:; media-src 'self' file: blob: mediastream:; connect-src https: http://127.0.0.1:*; style-src 'self' file: 'unsafe-inline'">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, interactive-widget=resizes-content">
+<meta name="theme-color" content="#0e1116">
+<title>SyZMsg</title>
+<link rel="icon" href="icon.png">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<section id="willkommen" hidden>
+  <form id="startform" class="karte">
+    <img src="icon.png" alt="" width="80" height="80">
+    <h1>SyZMsg</h1>
+    <p>Gib deinen Namen ein.</p>
+    <input id="s-name" placeholder="Dein Name" maxlength="30" autocomplete="nickname" required>
+    <button class="haupt">Los geht's</button>
+  </form>
+</section>
+
+<main id="app" hidden>
+  <aside id="liste">
+    <header><img src="icon.png" alt="" width="34" height="34"><b>SyZMsg</b><span class="luft"></span>
+      <button id="b-einstellungen" class="rund" title="Einstellungen">⚙️</button></header>
+    <div id="banner" hidden></div>
+    <div id="kontakte"></div>
+    <button id="b-neu" class="haupt">＋ Verbinden</button>
+  </aside>
+  <section id="chat">
+    <div id="leer">Wähle links einen Chat oder verbinde dich mit jemandem.</div>
+    <div id="chatinhalt" hidden>
+      <header><button id="b-zurueck" class="rund" title="Zurück">←</button>
+        <div class="titel"><b id="c-name"></b><small id="c-status"></small></div>
+        <span class="luft"></span><button id="b-trennen" class="rund" title="Verbindung trennen">🗑️</button></header>
+      <div id="verlauf"></div>
+      <div id="anhang" hidden>
+        <button data-w="galerie"><i>🖼️</i>Galerie</button>
+        <button data-w="foto"><i>📷</i>Foto</button>
+        <button data-w="video"><i>🎥</i>Video</button>
+        <button data-w="datei"><i>📎</i>Datei</button>
+      </div>
+      <form id="eingabe">
+        <button type="button" id="b-anhang" class="rund" title="Anhängen">＋</button>
+        <textarea id="text" rows="1" placeholder="Nachricht" maxlength="8000"></textarea>
+        <button class="rund senden" title="Senden">➤</button>
+      </form>
+    </div>
+  </section>
+</main>
+
+<input type="file" id="f-galerie" accept="image/*,video/*" multiple hidden>
+<input type="file" id="f-foto" accept="image/*" capture="environment" hidden>
+<input type="file" id="f-video" accept="video/*" capture="environment" hidden>
+<input type="file" id="f-datei" multiple hidden>
+
+<dialog id="dlg"></dialog>
+<dialog id="kamera">
+  <video id="k-bild" playsinline muted autoplay></video>
+  <div class="reihe"><button id="k-ab">Abbrechen</button><button id="k-los" class="haupt"></button></div>
+</dialog>
+<dialog id="gross"><div id="g-inhalt"></div><div class="reihe"><button id="g-laden">Speichern</button><button id="g-zu" class="haupt">Schließen</button></div></dialog>
+<div id="meldung" hidden></div>
+<script src="net.js"></script>
+<script src="app.js"></script>
+</body>
+</html>
