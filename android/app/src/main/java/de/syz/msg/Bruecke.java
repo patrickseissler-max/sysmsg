@@ -4,6 +4,14 @@ import android.Manifest;
 import android.app.*;
 import android.content.*;
 import android.content.pm.PackageManager;
+import android.graphics.Bitmap;
+import android.graphics.BitmapFactory;
+import android.media.AudioAttributes;
+import android.media.AudioManager;
+import android.media.Ringtone;
+import android.media.RingtoneManager;
+import android.os.VibrationEffect;
+import android.os.Vibrator;
 import android.net.Uri;
 import android.os.Environment;
 import android.os.PowerManager;
@@ -54,6 +62,64 @@ final class Bruecke {
         if (pm.isIgnoringBatteryOptimizations(c.getPackageName())) { zeige("Ist bereits eingestellt"); return; }
         c.startActivity(new Intent(Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS, Uri.parse("package:" + c.getPackageName()))
                 .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK));
+    }
+
+    // ---------- Anrufe ----------
+    private Ringtone ton;
+    private static final int KLINGELN = 2;
+
+    @JavascriptInterface public void rechte(boolean video) {
+        MainActivity f = Motor.fenster;
+        if (f == null) { Motor.antworte(c.checkSelfPermission(Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED); return; }
+        String[] r = video ? new String[]{Manifest.permission.RECORD_AUDIO, Manifest.permission.CAMERA} : new String[]{Manifest.permission.RECORD_AUDIO};
+        f.runOnUiThread(() -> f.brauche(r, ok -> Motor.antworte(c.checkSelfPermission(Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED)));
+    }
+
+    @JavascriptInterface public synchronized void klingeln(String name, boolean video, String bild) {
+        klingelnAus();
+        ton = RingtoneManager.getRingtone(c, RingtoneManager.getDefaultUri(RingtoneManager.TYPE_RINGTONE));
+        AudioManager am = c.getSystemService(AudioManager.class);
+        if (ton != null && am.getRingerMode() == AudioManager.RINGER_MODE_NORMAL) {
+            ton.setAudioAttributes(new AudioAttributes.Builder().setUsage(AudioAttributes.USAGE_NOTIFICATION_RINGTONE).build());
+            ton.play();
+        }
+        if (am.getRingerMode() != AudioManager.RINGER_MODE_SILENT)
+            c.getSystemService(Vibrator.class).vibrate(VibrationEffect.createWaveform(new long[]{0, 800, 800}, 0));
+        NotificationManager nm = c.getSystemService(NotificationManager.class);
+        NotificationChannel k = new NotificationChannel("anruf", "Anrufe", NotificationManager.IMPORTANCE_HIGH);
+        k.setSound(null, null);
+        nm.createNotificationChannel(k);
+        PendingIntent auf = PendingIntent.getActivity(c, 1, new Intent(c, MainActivity.class).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK), PendingIntent.FLAG_IMMUTABLE);
+        Bitmap foto = null;
+        try {
+            if (bild.contains(",")) {
+                byte[] b = Base64.decode(bild.substring(bild.indexOf(',') + 1), Base64.DEFAULT);
+                foto = BitmapFactory.decodeByteArray(b, 0, b.length);
+            }
+        } catch (IllegalArgumentException ignoriert) { }
+        nm.notify(KLINGELN, new Notification.Builder(c, "anruf").setLargeIcon(foto).setSmallIcon(R.drawable.ic_stat)
+                .setContentTitle(name).setContentText(video ? "Videoanruf – tippen" : "Anruf – tippen")
+                .setCategory(Notification.CATEGORY_CALL).setContentIntent(auf).setFullScreenIntent(auf, true).setOngoing(true).build());
+        Motor.ueberSperre(true);
+    }
+
+    @JavascriptInterface public synchronized void klingelnAus() {
+        if (ton != null) { ton.stop(); ton = null; }
+        c.getSystemService(Vibrator.class).cancel();
+        c.getSystemService(NotificationManager.class).cancel(KLINGELN);
+    }
+
+    @JavascriptInterface public void anruf(boolean laeuft, boolean video) {
+        AudioManager am = c.getSystemService(AudioManager.class);
+        am.setMode(laeuft ? AudioManager.MODE_IN_COMMUNICATION : AudioManager.MODE_NORMAL);
+        am.setSpeakerphoneOn(laeuft && video);
+        Motor.ueberSperre(laeuft);
+        try { c.startForegroundService(new Intent(c, ChatService.class).putExtra("anruf", laeuft)); }
+        catch (Exception ignoriert) { }
+    }
+
+    @JavascriptInterface public void lautsprecher(boolean an) {
+        c.getSystemService(AudioManager.class).setSpeakerphoneOn(an);
     }
 
     private void zeige(String t) {

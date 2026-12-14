@@ -2,10 +2,12 @@ package de.syz.msg;
 
 import android.app.Activity;
 import android.content.*;
+import android.content.pm.PackageManager;
 import android.net.Uri;
 import android.os.Bundle;
 import android.provider.MediaStore;
 import android.view.ViewGroup;
+import android.view.WindowManager;
 import android.webkit.ValueCallback;
 import android.webkit.WebChromeClient.FileChooserParams;
 import android.webkit.WebView;
@@ -19,6 +21,32 @@ public class MainActivity extends Activity {
     private WebView web;
     private ValueCallback<Uri[]> antwort;
     private Uri aufnahme;
+    private java.util.function.Consumer<Boolean> nachRechten;
+
+    void brauche(String[] rechte, java.util.function.Consumer<Boolean> dann) {
+        boolean alle = true;
+        for (String r : rechte) alle &= checkSelfPermission(r) == PackageManager.PERMISSION_GRANTED;
+        if (alle) { dann.accept(true); return; }
+        nachRechten = dann;
+        requestPermissions(rechte, 3);
+    }
+
+    @Override public void onRequestPermissionsResult(int anfrage, String[] rechte, int[] ergebnis) {
+        if (anfrage != 3 || nachRechten == null) return;
+        boolean alle = ergebnis.length > 0;
+        for (int e : ergebnis) alle &= e == PackageManager.PERMISSION_GRANTED;
+        java.util.function.Consumer<Boolean> dann = nachRechten;
+        nachRechten = null;
+        dann.accept(alle);
+    }
+
+    /** Beim Klingeln und Telefonieren über dem Sperrbildschirm bleiben. */
+    void ueberSperre(boolean an) {
+        setShowWhenLocked(an);
+        setTurnScreenOn(an);
+        if (an) getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
+        else getWindow().clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
+    }
 
     @Override protected void onCreate(Bundle b) {
         super.onCreate(b);
@@ -60,6 +88,15 @@ public class MainActivity extends Activity {
         if (antwort != null) antwort.onReceiveValue(null);
         antwort = a;
         aufnahme = null;
+        // Kamera-App braucht das Kamera-Recht, weil die App es selbst auch anmeldet
+        if (p.isCaptureEnabled()) brauche(new String[]{android.Manifest.permission.CAMERA}, ok -> {
+            if (ok) starte(p);
+            else if (antwort != null) { antwort.onReceiveValue(null); antwort = null; }
+        });
+        else starte(p);
+    }
+
+    private void starte(FileChooserParams p) {
         String arten = String.join(",", p.getAcceptTypes());
         try {
             Intent i;
@@ -78,11 +115,12 @@ public class MainActivity extends Activity {
             } else {
                 i = new Intent(Intent.ACTION_GET_CONTENT).addCategory(Intent.CATEGORY_OPENABLE).setType("*/*")
                         .putExtra(Intent.EXTRA_ALLOW_MULTIPLE, true);
-                if (arten.startsWith("image")) i.putExtra(Intent.EXTRA_MIME_TYPES, new String[]{"image/*", "video/*"});
+                if (arten.contains("video")) i.putExtra(Intent.EXTRA_MIME_TYPES, new String[]{"image/*", "video/*"});
+                else if (arten.startsWith("image")) i.setType("image/*");
             }
             startActivityForResult(i, 2);
         } catch (Exception e) {
-            antwort.onReceiveValue(null);
+            if (antwort != null) antwort.onReceiveValue(null);
             antwort = null;
         }
     }

@@ -24,7 +24,7 @@ final class Motor {
         s.setJavaScriptEnabled(true);
         s.setDomStorageEnabled(true);
         s.setDatabaseEnabled(true);
-        s.setMediaPlaybackRequiresUserGesture(true);
+        s.setMediaPlaybackRequiresUserGesture(false);
         s.setAllowFileAccess(false);
         web.setBackgroundColor(0xFF0E1116);
         web.addJavascriptInterface(new Bruecke(app), "Android");
@@ -55,12 +55,26 @@ final class Motor {
                 fenster.waehle(antwort, p);
                 return true;
             }
+            // Kamera und Mikrofon nur für die eigene Oberfläche
+            @Override public void onPermissionRequest(PermissionRequest r) {
+                if ("app.syzmsg.invalid".equals(r.getOrigin().getHost())) r.grant(r.getResources());
+                else r.deny();
+            }
             // target="_blank"
             @Override public boolean onCreateWindow(WebView v, boolean dialog, boolean geste, android.os.Message m) { return false; }
         });
         web.loadUrl(BASIS);
         web.resumeTimers();
         return web;
+    }
+
+    static void antworte(boolean ok) {
+        web.post(() -> web.evaluateJavascript("window.rechte&&rechte(" + ok + ")", null));
+    }
+
+    static void ueberSperre(boolean an) {
+        MainActivity f = fenster;
+        if (f != null) f.runOnUiThread(() -> f.ueberSperre(an));
     }
 
     static void oeffne(Context c, Uri u) {

@@ -13,9 +13,11 @@ else {
     session.defaultSession.setPermissionRequestHandler((w, art, ok) => ok(['media', 'notifications', 'clipboard-sanitized-write', 'persistent-storage'].includes(art)));
     fenster = new BrowserWindow({ width: 1050, height: 750, minWidth: 380, backgroundColor: '#0e1116', title: 'SyZMsg',
       icon: path.join(__dirname, 'icon.png'), autoHideMenuBar: true,
-      webPreferences: { backgroundThrottling: false, contextIsolation: true, sandbox: true } });
+      webPreferences: { autoplayPolicy: 'no-user-gesture-required', backgroundThrottling: false, contextIsolation: true, sandbox: true } });
     fenster.removeMenu();
     fenster.loadFile(seite);
+    // bei einem Anruf das Fenster aus dem Infobereich holen
+    fenster.webContents.on('page-title-updated', (e, titel) => { if (titel.startsWith('📞')) zeigen(); });
     const extern = u => { if (/^https?:/.test(u)) shell.openExternal(u); };
     fenster.webContents.setWindowOpenHandler(({ url }) => { extern(url); return { action: 'deny' }; });
     fenster.webContents.on('will-navigate', (e, url) => { e.preventDefault(); extern(url); });

@@ -141,6 +141,7 @@ const Netz = (() => {
       ich[art] = null; await schreib('kv', ich, 'ich');
       if (art === 'einladung') await veroeffentliche('syz' + k.id, 'i.' + await zu(e.key, { t: 'willkommen', id: ich.id, name: ich.name, pub: ich.pub }));
       horcher('verbunden', k.id);
+      if (ich.bild) await schickeBild(k.id);
       return;
     }
   }
@@ -148,6 +149,8 @@ const Netz = (() => {
   /* ---------- Nachrichten ---------- */
   const speichere = m => { nachrichten.set(m.id, m); return schreib('msgs', m, m.id); };
   const paket = m => m.art === 'del' ? { t: 'del', id: m.id, ziel: m.ziel }
+    : m.art === 'leer' ? { t: 'leeren', id: m.id, bis: m.bis }
+    : m.art === 'bild' ? { t: 'bild', id: m.id, nr: m.nr, i: m.i, n: m.n, d: m.d }
     : { t: 'msg', id: m.id, ts: m.ts, text: m.text, datei: m.datei, name: ich.name };
   async function uebertrage(m) {
     const k = kontakte.get(m.kontakt);
@@ -166,7 +169,7 @@ const Netz = (() => {
   function offenes(kontakt) {
     const jetzt = Date.now();
     for (const m of nachrichten.values()) {
-      if (!m.ich || m.stand === 'da' || m.stand === 'gelesen' || (kontakt && m.kontakt !== kontakt)) continue;
+      if (!m.ich || m.lokal || m.stand === 'da' || m.stand === 'gelesen' || (kontakt && m.kontakt !== kontakt)) continue;
       const alter = jetzt - (m.zuletzt || 0);
       if (m.stand === 'wartet' ? alter > 15000 : alter > (kontakt ? 120000 : 11 * 3600000)) sicherSenden(m);
     }
@@ -194,15 +197,65 @@ const Netz = (() => {
     abbrechen(m.id);
     nachrichten.delete(m.id); await weg('msgs', m.id); await weg('blobs', m.id); await req(lager('teile', 'readwrite').delete(bereich(m.id)));
   }
+  // Löschen gilt immer für beide Seiten, egal wer die Nachricht geschrieben hat
   async function loesche(id) {
     const m = nachrichten.get(id);
     if (!m) return;
+    await schreib('kv', 1, 'del_' + id);
     await loescheLokal(m); horcher('msg', m.kontakt);
-    if (m.ich) { const d = neu(m.kontakt, { art: 'del', ziel: id }); await speichere(d); sicherSenden(d); }
+    const d = neu(m.kontakt, { art: 'del', ziel: id }); await speichere(d); sicherSenden(d);
   }
+  async function leereLokal(k, bis) {
+    k.leerBis = Math.max(k.leerBis || 0, bis);
+    await schreib('kontakte', k, k.id);
+    for (const m of [...nachrichten.values()]) if (m.kontakt === k.id && !m.art && m.ts <= k.leerBis) await loescheLokal(m);
+  }
+  async function leeren(kontakt) {
+    const k = kontakte.get(kontakt);
+    if (!k) return;
+    const bis = Math.max(Date.now(), ...[...nachrichten.values()].filter(m => m.kontakt === kontakt).map(m => m.ts));
+    await leereLokal(k, bis); horcher('msg', kontakt);
+    const d = neu(kontakt, { art: 'leer', bis }); await speichere(d); sicherSenden(d);
+  }
+
+  /* ---------- Profilfoto ---------- */
+  // in Stücken, weil eine Nachricht höchstens 4 KB groß sein darf
+  async function schickeBild(kontakt) {
+    for (const m of [...nachrichten.values()]) if (m.art === 'bild' && m.kontakt === kontakt) { nachrichten.delete(m.id); await weg('msgs', m.id); }
+    const teile = (ich.bild || '').match(/.{1,2400}/g) || [''];
+    for (let i = 0; i < teile.length; i++) {
+      const m = neu(kontakt, { art: 'bild', nr: ich.bildNr, i, n: teile.length, d: teile[i] });
+      await speichere(m); sicherSenden(m);
+    }
+  }
+  async function setzeBild(daten) {
+    ich.bild = daten; ich.bildNr = Date.now(); await schreib('kv', ich, 'ich');
+    for (const id of kontakte.keys()) await schickeBild(id);
+  }
+  async function nimmBild(k, m) {
+    const nr = +m.nr || 0, n = +m.n || 0, i = +m.i || 0;
+    if (nr <= (k.bildNr || 0) || n < 1 || n > 20 || i < 0 || i >= n) return;
+    const schluessel = `bild_${k.id}`;
+    let s = await lies('kv', schluessel);
+    if (!s || s.nr !== nr) { if (s && s.nr > nr) return; s = { nr, teile: {} }; }
+    s.teile[i] = String(m.d || '');
+    if (Object.keys(s.teile).length < n) return schreib('kv', s, schluessel);
+    const daten = Array.from({ length: n }, (_, j) => s.teile[j]).join('');
+    k.bild = /^data:image\/jpeg;base64,[A-Za-z0-9+\/=]+$/.test(daten) ? daten : '';
+    k.bildNr = nr; await schreib('kontakte', k, k.id); await weg('kv', schluessel);
+  }
+
+  /* ---------- Anrufe: Signale und Eintrag im Chat ---------- */
+  async function signal(kontakt, obj) { const k = kontakte.get(kontakt); return k ? anKontakt(k, obj) : false; }
+  async function eintrag(kontakt, id, ich_, info) {
+    if (!kontakte.has(kontakt) || await lies('kv', 'del_' + id)) return;
+    const m = { id, kontakt, ich: ich_, ts: Date.now(), stand: 'da', lokal: true, gelesen: true, text: '', info };
+    await speichere(m); horcher('msg', kontakt);
+  }
+
   async function gelesen(kontakt) {
     const k = kontakte.get(kontakt);
-    const ids = [...nachrichten.values()].filter(m => m.kontakt === kontakt && !m.ich && !m.gelesen).slice(0, 80);
+    const ids = [...nachrichten.values()].filter(m => m.kontakt === kontakt && !m.ich && !m.gelesen && !m.art).slice(0, 80);
     if (!k || !ids.length) return;
     for (const m of ids) { m.gelesen = true; await speichere(m); }
     await anKontakt(k, { t: 'gelesen', ids: ids.map(m => m.id) });
@@ -224,7 +277,7 @@ const Netz = (() => {
     const vorhanden = id && nachrichten.get(id);
     if (m.t === 'msg' && id) {
       const geloescht = await lies('kv', 'del_' + id);
-      if (!vorhanden && !geloescht) {
+      if (!vorhanden && !geloescht && !(+m.ts <= (k.leerBis || 0))) {
         const n = { id, kontakt: k.id, ich: false, ts: Math.min(+m.ts || Date.now(), Date.now()), text: String(m.text || '') };
         if (m.datei) { n.datei = { name: String(m.datei.name).replace(/[\/\\\x00-\x1f]/g, '_'), size: +m.datei.size || 0, mime: String(m.datei.mime) }; n.dstand = 'wartet'; }
         if (m.name && m.name !== k.name) { k.name = String(m.name).slice(0, 30); await schreib('kontakte', k, k.id); }
@@ -237,17 +290,27 @@ const Netz = (() => {
       for (const i of m.ids || []) {
         const n = nachrichten.get(i);
         if (!n?.ich || n.kontakt !== k.id) continue;
-        if (n.art === 'del') { nachrichten.delete(i); await weg('msgs', i); continue; }
+        if (n.art) { nachrichten.delete(i); await weg('msgs', i); continue; }
         if (n.stand !== 'gelesen') n.stand = m.t === 'ok' ? 'da' : 'gelesen';
         await speichere(n);
       }
       horcher('msg', k.id);
     } else if (m.t === 'del' && id) {
       const n = nachrichten.get(m.ziel);
-      if (n && n.kontakt === k.id && !n.ich) await loescheLokal(n);
+      if (n && n.kontakt === k.id && !n.art) await loescheLokal(n);
       await schreib('kv', 1, 'del_' + m.ziel);
       await anKontakt(k, { t: 'ok', ids: [id] });
       horcher('msg', k.id);
+    } else if (m.t === 'leeren' && id) {
+      await leereLokal(k, Math.min(+m.bis || 0, Date.now() + 86400000));
+      await anKontakt(k, { t: 'ok', ids: [id] });
+      horcher('msg', k.id);
+    } else if (m.t === 'bild' && id) {
+      await nimmBild(k, m);
+      await anKontakt(k, { t: 'ok', ids: [id] });
+      horcher('msg', k.id);
+    } else if (['ruf', 'abheben', 'auflegen'].includes(m.t)) {
+      horcher('anruf', k.id, { ...m, alter: Date.now() / 1000 - zeit });
     } else if (m.t === 'tschuess') {
       await entferne(k.id); return;
     } else if (m.t === 'will') await liefere(k, m);
@@ -336,11 +399,12 @@ const Netz = (() => {
     const pc = new RTCPeerConnection({ iceServers: ICE });
     const v = { pc };
     empfaenge.set(n.id, v); waechter(empfaenge, n.id, v);
-    pc.ondatachannel = async e => {
+    pc.ondatachannel = e => {
       const kanal = e.channel; kanal.binaryType = 'arraybuffer';
-      const schon = await req(lager('teile').getAll(bereich(n.id)));
-      let fest = schon.reduce((s, b) => s + b.size, 0), nr = schon.length, puffer = [], groesse = 0;
-      let kette = Promise.resolve();
+      let fest = 0, nr = 0, puffer = [], groesse = 0;
+      // zuerst die schon gespeicherten Teile zählen; der Empfänger muss aber sofort zuhören,
+      // sonst gehen bei kleinen Dateien die ersten Daten verloren
+      let kette = req(lager('teile').getAll(bereich(n.id))).then(schon => { fest = schon.reduce((s, b) => s + b.size, 0); nr = schon.length; });
       const sichern = async () => {
         if (!puffer.length) return;
         const b = new Blob(puffer); puffer = []; fest += groesse; groesse = 0;
@@ -409,6 +473,8 @@ const Netz = (() => {
     los();
   }
   return {
+    leeren, setzeBild, signal, eintrag, eisFertig, ICE, neueId: () => hex(zufall(12)),
+    get bild() { return ich?.bild || ''; },
     start, anlegen, einladen, beitreten, sendeText, sendeDatei, loesche, gelesen, trennen, nachholen,
     umbenennen: async name => { ich.name = name.slice(0, 30); await schreib('kv', ich, 'ich'); },
     datei: id => lies('blobs', id),

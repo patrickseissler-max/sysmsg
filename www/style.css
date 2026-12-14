@@ -78,3 +78,26 @@ dialog .stapel{display:flex;flex-direction:column;gap:10px}
 }
 .status{font-size:13px;color:var(--leise);margin-top:4px}
 #banner{background:#5a4300;color:#ffe9a8;font-size:13px;padding:6px 12px;text-align:center}
+img.av{object-fit:cover}
+header .av{width:38px;height:38px;font-size:16px}
+header .rund{width:38px;height:38px;font-size:17px}
+header{gap:7px}
+.titel b,.titel small{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.profil{display:grid;place-items:center}
+.profil .av{width:96px;height:96px;font-size:40px}
+#anruf{position:fixed;inset:0;z-index:8;background:#090c11;display:flex;flex-direction:column;align-items:center;justify-content:space-between;padding:max(30px,env(safe-area-inset-top)) 12px max(28px,env(safe-area-inset-bottom))}
+#a-fern{position:absolute;inset:0;width:100%;height:100%;object-fit:contain}
+#a-selbst{position:absolute;right:12px;top:12px;width:28%;max-width:180px;border-radius:12px;background:#000;z-index:1}
+#anruf:not(.bild) video{opacity:0;width:1px;height:1px}
+#a-info{position:relative;display:flex;flex-direction:column;align-items:center;gap:8px;margin-top:12vh;text-shadow:0 1px 4px #000}
+#a-info b{font-size:26px}
+#a-info .av{width:110px;height:110px;font-size:46px}
+#anruf.bild.laeuft #a-info{margin-top:0;align-self:flex-start}
+#anruf.bild.laeuft #a-info{flex-direction:row}
+#anruf.bild.laeuft #a-info .av{width:44px;height:44px;font-size:19px}
+#anruf.bild.laeuft #a-info b{font-size:17px}
+#a-knoepfe{position:relative;display:flex;gap:14px;flex-wrap:wrap;justify-content:center}
+#a-knoepfe .rund{width:60px;height:60px;font-size:24px}
+#a-knoepfe .aktiv{background:#fff;color:#000}
+#a-an{background:#1fae63}
+#a-aus{background:#d93a3a}

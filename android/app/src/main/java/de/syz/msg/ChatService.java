@@ -12,13 +12,29 @@ public class ChatService extends Service {
         super.onCreate();
         NotificationManager nm = getSystemService(NotificationManager.class);
         nm.createNotificationChannel(new NotificationChannel("dienst", "Empfang", NotificationManager.IMPORTANCE_MIN));
-        PendingIntent auf = PendingIntent.getActivity(this, 0, new Intent(this, MainActivity.class), PendingIntent.FLAG_IMMUTABLE);
-        Notification n = new Notification.Builder(this, "dienst").setSmallIcon(R.drawable.ic_stat)
-                .setContentTitle("SyZMsg ist bereit").setContentIntent(auf).build();
-        if (Build.VERSION.SDK_INT >= 34) startForeground(1, n, ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE);
-        else startForeground(1, n);
+        melde(false);
         Motor.web(this);
     }
-    @Override public int onStartCommand(Intent i, int flags, int id) { return START_STICKY; }
+    private Notification hinweis;
+    /** Während eines Anrufs darf das Mikrofon auch im Hintergrund weiterlaufen. */
+    private void melde(boolean anruf) {
+        if (hinweis == null) {
+            PendingIntent auf = PendingIntent.getActivity(this, 0, new Intent(this, MainActivity.class), PendingIntent.FLAG_IMMUTABLE);
+            hinweis = new Notification.Builder(this, "dienst").setSmallIcon(R.drawable.ic_stat)
+                    .setContentTitle("SyZMsg ist bereit").setContentIntent(auf).build();
+        }
+        try {
+            if (Build.VERSION.SDK_INT >= 34) startForeground(1, hinweis, ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE
+                    | (anruf ? ServiceInfo.FOREGROUND_SERVICE_TYPE_MICROPHONE : 0));
+            else if (anruf && Build.VERSION.SDK_INT >= 30) startForeground(1, hinweis, ServiceInfo.FOREGROUND_SERVICE_TYPE_MICROPHONE);
+            else startForeground(1, hinweis);
+        } catch (Exception e) {
+            android.util.Log.w("SyZMsg", "Dienst", e);
+        }
+    }
+    @Override public int onStartCommand(Intent i, int flags, int id) {
+        if (i != null && i.hasExtra("anruf")) melde(i.getBooleanExtra("anruf", false));
+        return START_STICKY;
+    }
     @Override public IBinder onBind(Intent i) { return null; }
 }

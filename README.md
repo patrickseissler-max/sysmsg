@@ -8,6 +8,8 @@ Eigener Messenger für Android und Windows, ohne eigenen Server.
 
 - Verbinden per Einmal-Code (24 Stunden gültig)
 - Texte Ende-zu-Ende verschlüsselt über ntfy.sh
+- Sprach- und Videoanrufe direkt zwischen den Geräten
+- Profilfoto, „Chat leeren“ und Löschen bei beiden Seiten
 - Fotos, Videos und Dateien direkt von Gerät zu Gerät (bis 1 GB, beide müssen online sein)
 
 ## Gleichbleibende Signatur (für Updates)

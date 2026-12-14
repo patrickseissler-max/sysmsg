@@ -15,14 +15,16 @@ function melde(t) {
 const sichtbar = () => android ? android.sichtbar() : !document.hidden && document.hasFocus();
 const uhr = ts => new Date(ts).toLocaleTimeString('de-DE', { hour: '2-digit', minute: '2-digit' });
 const groesse = n => n < 1024 ? n + ' B' : n < 1048576 ? (n / 1024).toFixed(0) + ' KB' : (n / 1048576).toFixed(1).replace('.', ',') + ' MB';
-const vorschau = m => !m ? 'Noch keine Nachrichten' : m.datei
+const vorschau = m => !m ? 'Noch keine Nachrichten' : m.info ? m.info : m.datei
   ? (m.datei.mime.startsWith('image/') ? '🖼️ Foto' : m.datei.mime.startsWith('video/') ? '🎥 Video' : '📎 ' + m.datei.name) : m.text;
-const chatMit = id => [...Netz.nachrichten.values()].filter(m => m.kontakt === id && m.art !== 'del').sort((a, b) => a.ts - b.ts);
+const chatMit = id => [...Netz.nachrichten.values()].filter(m => m.kontakt === id && !m.art).sort((a, b) => a.ts - b.ts);
 
 /* ---------- Ereignisse aus dem Netz ---------- */
 function ereignis(art, id, m) {
+  if (art === 'anruf') return anrufSignal(id, m);
   if (art === 'lauf') { const p = document.querySelector(`progress[data-id="${id}"]`); if (p && Netz.fortschritt.has(id)) p.value = Netz.fortschritt.get(id); else if (p || Netz.fortschritt.has(id)) zeigeVerlauf(); return; }
   if (art === 'verbunden') { $('#dlg').close(); melde('Verbunden mit ' + Netz.kontakte.get(id).name); oeffnen(id); }
+  if (art === 'getrennt' && ruf?.id === id) beende(false);
   if (art === 'getrennt' && offen === id) { schliessen(); melde('Die Verbindung wurde getrennt'); }
   if (art === 'neu') benachrichtige(id, m);
   if (id === offen) zeigeVerlauf();
@@ -36,6 +38,7 @@ function benachrichtige(id, m) {
   else if (window.Notification) { const n = new Notification(name, { body: vorschau(m).slice(0, 120), icon: 'icon.png' }); n.onclick = () => { window.focus(); oeffnen(id); }; }
 }
 function zurueck() { // für die Zurück-Taste
+  if (ruf) return false;
   const d = document.querySelector('dialog[open]');
   if (d) { d.close(); return true; }
   if (offen) { schliessen(); return true; }
@@ -46,7 +49,8 @@ window.addEventListener('focus', aktiv);
 document.addEventListener('visibilitychange', () => { if (!document.hidden) aktiv(); });
 
 /* ---------- Anzeige ---------- */
-function avatar(name) {
+function avatar(name, bild) {
+  if (bild) { const i = el('img', 'av'); i.src = bild; i.alt = ''; return i; }
   const a = el('span', 'av', (Array.from(name)[0] || '?').toUpperCase());
   let h = 0; for (const c of name) h = (h * 31 + c.codePointAt(0)) % 360;
   a.style.background = `hsl(${h} 65% 65%)`;
@@ -62,7 +66,7 @@ function zeigeKontakte() {
   for (const { k, letzte, neu } of liste) {
     const b = el('button', 'kontakt' + (k.id === offen ? ' an' : ''));
     const mitte = el('span', 'mitte'); mitte.append(el('b', '', k.name), el('small', '', vorschau(letzte)));
-    b.append(avatar(k.name), mitte);
+    b.append(avatar(k.name, k.bild), mitte);
     if (neu) b.append(el('span', 'zahl', neu));
     b.onclick = () => oeffnen(k.id);
     box.append(b);
@@ -74,6 +78,7 @@ function zeigeKontakte() {
 function kopf() {
   const k = Netz.kontakte.get(offen); if (!k) return;
   $('#c-name').textContent = k.name;
+  $('#c-bild').replaceChildren(avatar(k.name, k.bild));
   $('#c-status').textContent = !Netz.online ? 'keine Verbindung …'
     : 'zuletzt aktiv ' + new Date(k.aktiv).toLocaleString('de-DE', { day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' });
 }
@@ -135,12 +140,13 @@ function anhang(m) {
 function blase(m) {
   const d = el('div', 'msg' + (m.ich ? ' ich' : ''));
   if (m.datei) d.append(anhang(m));
+  if (m.info) d.append(el('div', 't', m.info));
   if (m.text) { const t = el('div', 't'); textMitLinks(t, m.text); d.append(t); }
   const f = el('div', 'fuss');
   const x = el('button', '', '✕'); x.title = 'Löschen';
-  x.onclick = async () => { if (await frage(m.ich ? 'Nachricht bei euch beiden löschen?' : 'Nachricht bei dir löschen?', 'Löschen')) Netz.loesche(m.id); };
+  x.onclick = async () => { if (await frage('Nachricht bei euch beiden löschen?', 'Löschen')) Netz.loesche(m.id); };
   f.append(x, el('span', '', uhr(m.ts)));
-  if (m.ich) { const h = el('span', m.stand === 'gelesen' ? 'gelesen' : '', { wartet: '🕓', gesendet: '✓', da: '✓✓', gelesen: '✓✓' }[m.stand]); f.append(h); }
+  if (m.ich && !m.lokal) { const h = el('span', m.stand === 'gelesen' ? 'gelesen' : '', { wartet: '🕓', gesendet: '✓', da: '✓✓', gelesen: '✓✓' }[m.stand]); f.append(h); }
   d.append(f);
   return d;
 }
@@ -290,18 +296,40 @@ $('#b-neu').onclick = () => {
   dialog('Verbinden', knopf('Code erzeugen (ich lade ein)', 'haupt', codeZeigen),
     el('p', 'klein', 'oder du hast einen Code bekommen:'), i, knopf('Mit Code verbinden', '', () => verbinden(i.value)));
 };
-$('#b-trennen').onclick = async () => {
+$('#b-menue').onclick = () => {
   const k = Netz.kontakte.get(offen);
-  if (await frage(`Verbindung mit ${k.name} trennen? Der Chat mit allen Dateien wird gelöscht.`, 'Trennen')) Netz.trennen(k.id);
+  dialog(k.name,
+    knopf('🧹 Chat leeren', '', async () => {
+      if (await frage('Alle Nachrichten in diesem Chat bei euch beiden löschen? Ihr bleibt verbunden.', 'Leeren')) Netz.leeren(k.id);
+    }),
+    knopf('🗑️ Verbindung trennen', '', async () => {
+      if (await frage(`Verbindung mit ${k.name} trennen? Der Chat mit allen Dateien wird gelöscht.`, 'Trennen')) Netz.trennen(k.id);
+    }));
 };
-$('#b-einstellungen').onclick = () => {
+// Profilfoto: quadratisch zuschneiden und verkleinern
+$('#f-profil').onchange = async e => {
+  const f = e.target.files[0]; e.target.value = '';
+  if (!f) return;
+  try {
+    const b = await createImageBitmap(f), s = Math.min(b.width, b.height);
+    const c = el('canvas'); c.width = c.height = 160;
+    c.getContext('2d').drawImage(b, (b.width - s) / 2, (b.height - s) / 2, s, s, 0, 0, 160, 160);
+    await Netz.setzeBild(c.toDataURL('image/jpeg', 0.75));
+    melde('Profilfoto gespeichert'); einstellungen();
+  } catch { melde('Dieses Bild kann nicht gelesen werden'); }
+};
+function einstellungen() {
   const n = el('input'); n.value = Netz.name; n.maxLength = 30;
-  const teile = [el('p', 'klein', 'Dein Name'), n,
-    knopf('Name speichern', '', async () => { if (n.value.trim()) { await Netz.umbenennen(n.value.trim()); melde('Gespeichert'); } })];
+  const bild = el('div', 'profil'); bild.append(avatar(Netz.name, Netz.bild));
+  const teile = [bild, knopf('📷 Profilfoto wählen', '', () => $('#f-profil').click())];
+  if (Netz.bild) teile.push(knopf('Profilfoto entfernen', '', async () => { await Netz.setzeBild(''); einstellungen(); }));
+  teile.push(el('p', 'klein', 'Dein Name'), n,
+    knopf('Name speichern', '', async () => { if (n.value.trim()) { await Netz.umbenennen(n.value.trim()); melde('Gespeichert'); } }));
   if (android) teile.push(knopf('🔋 Im Hintergrund erreichbar bleiben', '', () => android.akku()));
   teile.push(el('p', 'klein', 'Jedes Gerät ist ein eigener Teilnehmer. Willst du von Handy zu PC schicken, verbinde beide per Code.'));
   dialog('Einstellungen', ...teile);
-};
+}
+$('#b-einstellungen').onclick = einstellungen;
 
 /* ---------- Start ---------- */
 $('#startform').onsubmit = async e => {
