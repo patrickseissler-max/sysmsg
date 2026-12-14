@@ -15,6 +15,23 @@ final class Motor {
     private static WebView web;
     static MainActivity fenster;
     static volatile boolean sichtbar;
+    static volatile boolean klingelt;
+    private static Bruecke bruecke;
+
+    static synchronized Bruecke bruecke(Context c) {
+        if (bruecke == null) bruecke = new Bruecke(c.getApplicationContext());
+        return bruecke;
+    }
+
+    /** Schlafende Oberfläche aufwecken, weil eine Nachricht wartet. */
+    static void wecke(String id) {
+        new android.os.Handler(android.os.Looper.getMainLooper()).post(() -> {
+            if (web == null) return;
+            web.onResume();
+            web.resumeTimers();
+            web.evaluateJavascript("window.wecken&&wecken('" + id + "')", null);
+        });
+    }
 
     static WebView web(Context c) {
         if (web != null) return web;
@@ -29,7 +46,7 @@ final class Motor {
         web.setBackgroundColor(0xFF0E1116);
         // die Seite bleibt auch ohne sichtbares Fenster wichtig
         web.setRendererPriorityPolicy(WebView.RENDERER_PRIORITY_IMPORTANT, false);
-        web.addJavascriptInterface(new Bruecke(app), "Android");
+        web.addJavascriptInterface(bruecke(app), "Android");
         web.setWebViewClient(new WebViewClient() {
             @Override public WebResourceResponse shouldInterceptRequest(WebView v, WebResourceRequest r) {
                 Uri u = r.getUrl();

@@ -75,8 +75,14 @@ final class Bruecke {
         f.runOnUiThread(() -> f.brauche(r, ok -> Motor.antworte(c.checkSelfPermission(Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED)));
     }
 
-    @JavascriptInterface public synchronized void klingeln(String name, boolean video, String bild) {
-        klingelnAus();
+    @JavascriptInterface public void klingeln(String name, boolean video, String bild) {
+        Horcher.oberflaeche = System.currentTimeMillis();
+        zeigeAnruf(name, video ? "Videoanruf – tippen" : "Anruf – tippen", bild);
+    }
+
+    synchronized void zeigeAnruf(String name, String text, String bild) {
+        stoppe();
+        Motor.klingelt = true;
         ton = RingtoneManager.getRingtone(c, RingtoneManager.getDefaultUri(RingtoneManager.TYPE_RINGTONE));
         AudioManager am = c.getSystemService(AudioManager.class);
         if (ton != null && am.getRingerMode() == AudioManager.RINGER_MODE_NORMAL) {
@@ -98,12 +104,18 @@ final class Bruecke {
             }
         } catch (IllegalArgumentException ignoriert) { }
         nm.notify(KLINGELN, new Notification.Builder(c, "anruf").setLargeIcon(foto).setSmallIcon(R.drawable.ic_stat)
-                .setContentTitle(name).setContentText(video ? "Videoanruf – tippen" : "Anruf – tippen")
+                .setContentTitle(name).setContentText(text)
                 .setCategory(Notification.CATEGORY_CALL).setContentIntent(auf).setFullScreenIntent(auf, true).setOngoing(true).build());
         Motor.ueberSperre(true);
     }
 
-    @JavascriptInterface public synchronized void klingelnAus() {
+    @JavascriptInterface public void klingelnAus() {
+        Horcher.oberflaeche = System.currentTimeMillis();
+        stoppe();
+    }
+
+    private synchronized void stoppe() {
+        Motor.klingelt = false;
         if (ton != null) { ton.stop(); ton = null; }
         c.getSystemService(Vibrator.class).cancel();
         c.getSystemService(NotificationManager.class).cancel(KLINGELN);
@@ -162,6 +174,14 @@ final class Bruecke {
         c.getSharedPreferences("syz", Context.MODE_PRIVATE).edit().putBoolean("versteckt", versteckt).apply();
         MainActivity f = Motor.fenster;
         if (f != null) f.runOnUiThread(f::listeAnwenden);
+    }
+
+    /** Die Oberfläche teilt mit, wo mitgehört werden soll. */
+    @JavascriptInterface public void anmelden(String relay, String thema, String namen) {
+        android.content.SharedPreferences p = c.getSharedPreferences("syz", Context.MODE_PRIVATE);
+        boolean anders = !thema.equals(p.getString("thema", "")) || !relay.equals(p.getString("relay", ""));
+        p.edit().putString("relay", relay).putString("thema", thema).putString("namen", namen).apply();
+        if (anders) Horcher.neu(c); else Horcher.starte(c);
     }
 
     private void zeige(String t) {

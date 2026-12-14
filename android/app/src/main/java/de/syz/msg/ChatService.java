@@ -26,6 +26,7 @@ public class ChatService extends Service {
         wecker(this, 15 * 60000);
         melde(false);
         Motor.web(this);
+        Horcher.starte(this);
     }
     private Notification hinweis;
     private PowerManager.WakeLock wach;
@@ -66,6 +67,7 @@ public class ChatService extends Service {
         }
     }
     @Override public int onStartCommand(Intent i, int flags, int id) {
+        Horcher.starte(this);
         if (i != null && i.hasExtra("anruf")) melde(i.getBooleanExtra("anruf", false));
         return START_STICKY;
     }

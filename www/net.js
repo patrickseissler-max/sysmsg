@@ -60,7 +60,7 @@ const Netz = (() => {
     const p = warteschlange.then(async () => {
       if (Date.now() < pause) return false;
       try {
-        const r = await fetch(`${RELAY}/${topic}?firebase=no`, { method: 'POST', body: text });
+        const r = await fetch(`${RELAY}/${topic}?firebase=no`, { method: 'POST', body: text, signal: AbortSignal.timeout(10000) });
         if (r.status === 429) { pause = Date.now() + 60000; setzeProblem('ntfy.sh-Limit erreicht – es wird später erneut versucht'); return false; }
         if (r.ok) setzeProblem('');
         return r.ok;
@@ -70,7 +70,8 @@ const Netz = (() => {
     return p;
   }
   function setzeProblem(p) { if (p !== problem) { problem = p; horcher('stand'); } }
-  async function anKontakt(k, obj) { return veroeffentliche('syz' + k.id, ich.id + '.' + await zu(k.key, obj)); }
+  async function anKontakt(k, obj) { const art = obj.t === 'ruf' ? '.R' : obj.t === 'auflegen' ? '.E' : '';
+    return veroeffentliche('syz' + k.id, ich.id + '.' + await zu(k.key, obj) + art); }
 
   /* ---------- Vermittler: empfangen ---------- */
   let quelle = null, lebt = 0, verbunden = false, eingang = Promise.resolve();
@@ -438,6 +439,12 @@ const Netz = (() => {
   }
 
   /* ---------- Start und Pflege ---------- */
+  // Verbindung erneuern, wenn sie still geworden ist oder eine Nachricht nicht ankam
+  function wecken(id) {
+    if (!ich) return;
+    if (!id) { if (Date.now() - lebt > 50000) lauschen(); return; }
+    setTimeout(() => { if (!gesehen.has(id)) lauschen(); }, 1500);
+  }
   function nachholen() {
     offenes();
     for (const n of nachrichten.values()) if (!n.ich && n.datei && n.dstand === 'wartet' && Date.now() - (n.versucht || 0) > 60000) hole(n);
@@ -473,6 +480,7 @@ const Netz = (() => {
     los();
   }
   return {
+    wecken, relay: RELAY, get id() { return ich?.id || ''; },
     leeren, setzeBild, signal, eintrag, eisFertig, ICE, neueId: () => hex(zufall(12)),
     get bild() { return ich?.bild || ''; },
     start, anlegen, einladen, beitreten, sendeText, sendeDatei, loesche, gelesen, trennen, nachholen,

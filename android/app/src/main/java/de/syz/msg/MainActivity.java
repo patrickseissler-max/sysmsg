@@ -60,6 +60,7 @@ public class MainActivity extends Activity {
         rahmen.addView(web);
         setContentView(rahmen);
         listeAnwenden();
+        if (Motor.klingelt) ueberSperre(true);
     }
 
     /** Auf Wunsch nicht in der Liste der offenen Apps zeigen, dann kann man sie nicht wegwischen. */

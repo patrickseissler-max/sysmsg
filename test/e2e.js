@@ -57,6 +57,8 @@ let relais;
   for (const p of [A, B2]) await warte(p, () => ruf?.seit && document.querySelector('#a-fern').videoWidth > 0 && ruf.pc.getReceivers().length === 2);
   console.log('Videoanruf läuft in beide Richtungen'); await A.waitForTimeout(2200); await B2.screenshot({ path: tmp + '/anruf.png' });
   await B2.click('#a-aus'); await warte(A, () => ruf === null && [...Netz.nachrichten.values()].some(m => m.info?.startsWith('🎥 Videoanruf ·'))); console.log('aufgelegt, Eintrag im Chat');
+  // Gegenseite hat die Verbindung verloren: Wecken holt den Anruf nach
+  await B2.evaluate(() => { wecken('unbekannt'); }); await B2.waitForTimeout(2500);
   // Sprachanruf, abgebrochen
   await A.click('#b-anruf'); await B2.waitForSelector('#a-an:visible'); await A.click('#a-aus');
   await warte(B2, () => ruf === null && [...Netz.nachrichten.values()].some(m => m.info === '📞 Anruf verpasst')); console.log('verpasster Anruf');

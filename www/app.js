@@ -44,7 +44,15 @@ function zurueck() { // für die Zurück-Taste
   if (offen) { schliessen(); return true; }
   return false;
 }
-function aktiv() { Netz.nachholen(); if (offen) Netz.gelesen(offen); }
+window.wecken = id => Netz.wecken(id);
+// der Android-Dienst hört selbst mit und braucht dafür Adresse und Namen
+function meldeDienst() {
+  if (!android?.anmelden || !Netz.id) return;
+  const namen = {};
+  for (const k of Netz.kontakte.values()) namen[k.id] = { name: k.name, bild: k.bild || '' };
+  android.anmelden(Netz.relay, 'syz' + Netz.id, JSON.stringify(namen));
+}
+function aktiv() { Netz.wecken(); Netz.nachholen(); if (offen) Netz.gelesen(offen); }
 window.addEventListener('focus', aktiv);
 document.addEventListener('visibilitychange', () => { if (!document.hidden) aktiv(); });
 
@@ -57,6 +65,7 @@ function avatar(name, bild) {
   return a;
 }
 function zeigeKontakte() {
+  meldeDienst();
   const liste = [...Netz.kontakte.values()].map(k => {
     const c = chatMit(k.id);
     return { k, letzte: c.at(-1), neu: c.filter(m => !m.ich && !m.gelesen).length };
