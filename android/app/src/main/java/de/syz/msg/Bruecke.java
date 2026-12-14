@@ -122,6 +122,48 @@ final class Bruecke {
         c.getSystemService(AudioManager.class).setSpeakerphoneOn(an);
     }
 
+    // ---------- Dauerbetrieb ----------
+    @JavascriptInterface public boolean akkuFrei() {
+        return c.getSystemService(PowerManager.class).isIgnoringBatteryOptimizations(c.getPackageName());
+    }
+
+    /** Autostart-Seite der Hersteller, die Apps beim Wegwischen ganz beenden. */
+    @JavascriptInterface public void autostart() {
+        String[][] ziele = {
+            {"com.miui.securitycenter", "com.miui.permcenter.autostart.AutoStartManagementActivity"},
+            {"com.huawei.systemmanager", "com.huawei.systemmanager.startupmgr.ui.StartupNormalAppListActivity"},
+            {"com.coloros.safecenter", "com.coloros.safecenter.permission.startup.StartupAppListActivity"},
+            {"com.vivo.permissionmanager", "com.vivo.permissionmanager.activity.BgStartUpManagerActivity"},
+            {"com.samsung.android.lool", "com.samsung.android.sm.ui.battery.BatteryActivity"}
+        };
+        for (String[] z : ziele) {
+            try {
+                c.startActivity(new Intent().setComponent(new ComponentName(z[0], z[1])).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK));
+                return;
+            } catch (Exception weiter) { }
+        }
+        appInfo();
+    }
+
+    @JavascriptInterface public void appInfo() {
+        c.startActivity(new Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.parse("package:" + c.getPackageName()))
+                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK));
+    }
+
+    /** Ab Android 14 muss der Anrufbildschirm eigens erlaubt werden. */
+    @JavascriptInterface public void vollbild() {
+        if (android.os.Build.VERSION.SDK_INT >= 34 && !c.getSystemService(NotificationManager.class).canUseFullScreenIntent())
+            c.startActivity(new Intent(Settings.ACTION_MANAGE_APP_USE_FULL_SCREEN_INTENT, Uri.parse("package:" + c.getPackageName()))
+                    .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK));
+        else zeige("Ist bereits erlaubt");
+    }
+
+    @JavascriptInterface public void ausListe(boolean versteckt) {
+        c.getSharedPreferences("syz", Context.MODE_PRIVATE).edit().putBoolean("versteckt", versteckt).apply();
+        MainActivity f = Motor.fenster;
+        if (f != null) f.runOnUiThread(f::listeAnwenden);
+    }
+
     private void zeige(String t) {
         new android.os.Handler(c.getMainLooper()).post(() -> Toast.makeText(c, t, Toast.LENGTH_LONG).show());
     }

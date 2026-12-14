@@ -27,6 +27,8 @@ final class Motor {
         s.setMediaPlaybackRequiresUserGesture(false);
         s.setAllowFileAccess(false);
         web.setBackgroundColor(0xFF0E1116);
+        // die Seite bleibt auch ohne sichtbares Fenster wichtig
+        web.setRendererPriorityPolicy(WebView.RENDERER_PRIORITY_IMPORTANT, false);
         web.addJavascriptInterface(new Bruecke(app), "Android");
         web.setWebViewClient(new WebViewClient() {
             @Override public WebResourceResponse shouldInterceptRequest(WebView v, WebResourceRequest r) {
@@ -39,6 +41,16 @@ final class Motor {
                 } catch (IOException e) {
                     return new WebResourceResponse("text/plain", "utf-8", 404, "Nicht gefunden", new HashMap<>(), null);
                 }
+            }
+            // Hat Android die Seite im Hintergrund beendet, neu aufbauen
+            @Override public boolean onRenderProcessGone(WebView v, RenderProcessGoneDetail d) {
+                if (v.getParent() != null) ((android.view.ViewGroup) v.getParent()).removeView(v);
+                v.destroy();
+                web = null;
+                MainActivity f = fenster;
+                if (f != null) f.recreate();
+                else web(app);
+                return true;
             }
             // fremde Links immer im normalen Browser, nie in der App
             @Override public boolean shouldOverrideUrlLoading(WebView v, WebResourceRequest r) {
@@ -64,6 +76,7 @@ final class Motor {
             @Override public boolean onCreateWindow(WebView v, boolean dialog, boolean geste, android.os.Message m) { return false; }
         });
         web.loadUrl(BASIS);
+        web.onResume();
         web.resumeTimers();
         return web;
     }

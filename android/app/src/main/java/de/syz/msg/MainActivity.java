@@ -59,6 +59,14 @@ public class MainActivity extends Activity {
         rahmen.setFitsSystemWindows(true);
         rahmen.addView(web);
         setContentView(rahmen);
+        listeAnwenden();
+    }
+
+    /** Auf Wunsch nicht in der Liste der offenen Apps zeigen, dann kann man sie nicht wegwischen. */
+    void listeAnwenden() {
+        boolean versteckt = getSharedPreferences("syz", MODE_PRIVATE).getBoolean("versteckt", false);
+        for (android.app.ActivityManager.AppTask t : getSystemService(android.app.ActivityManager.class).getAppTasks())
+            t.setExcludeFromRecents(versteckt);
     }
 
     @Override protected void onResume() {

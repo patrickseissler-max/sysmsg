@@ -6,6 +6,11 @@ import android.content.Intent;
 
 public class Neustart extends BroadcastReceiver {
     @Override public void onReceive(Context c, Intent i) {
-        c.startForegroundService(new Intent(c, ChatService.class));
+        try {
+            c.startForegroundService(new Intent(c, ChatService.class));
+        } catch (Exception e) {
+            android.util.Log.w("SyZMsg", "Neustart nicht erlaubt", e);
+        }
+        ChatService.wecker(c, 15 * 60000);
     }
 }

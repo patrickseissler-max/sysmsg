@@ -325,11 +325,28 @@ function einstellungen() {
   if (Netz.bild) teile.push(knopf('Profilfoto entfernen', '', async () => { await Netz.setzeBild(''); einstellungen(); }));
   teile.push(el('p', 'klein', 'Dein Name'), n,
     knopf('Name speichern', '', async () => { if (n.value.trim()) { await Netz.umbenennen(n.value.trim()); melde('Gespeichert'); } }));
-  if (android) teile.push(knopf('🔋 Im Hintergrund erreichbar bleiben', '', () => android.akku()));
+  if (android) teile.push(knopf('🔋 Dauerbetrieb einrichten', '', dauerbetrieb));
   teile.push(el('p', 'klein', 'Jedes Gerät ist ein eigener Teilnehmer. Willst du von Handy zu PC schicken, verbinde beide per Code.'));
   dialog('Einstellungen', ...teile);
 }
 $('#b-einstellungen').onclick = einstellungen;
+
+// Android beendet Apps gern im Hintergrund; diese Freigaben verhindern das
+function dauerbetrieb() {
+  merke.set('dauer', '1');
+  const versteckt = merke.get('versteckt') === '1';
+  dialog('Immer erreichbar',
+    el('p', 'klein', 'Damit Anrufe auch ankommen, wenn du SyZMsg aus der App-Liste wischst, erlaube bitte alle Punkte.'),
+    knopf(android.akkuFrei() ? '✅ Akku: keine Einschränkung' : '1. Akku: keine Einschränkung', android.akkuFrei() ? '' : 'haupt', () => android.akku()),
+    knopf('2. Autostart einschalten', '', () => android.autostart()),
+    knopf('3. App-Einstellungen öffnen', '', () => android.appInfo()),
+    el('p', 'klein', 'Bei Xiaomi dort: Akkusparer „Keine Beschränkungen“ und unter „Weitere Berechtigungen“ Anzeige auf dem Sperrbildschirm und Pop-ups im Hintergrund erlauben.'),
+    knopf('4. Anrufbildschirm erlauben', '', () => android.vollbild()),
+    knopf(versteckt ? 'Wieder in der App-Liste zeigen' : 'Aus der App-Liste ausblenden', '', () => {
+      merke.set('versteckt', versteckt ? null : '1'); android.ausListe(!versteckt); dauerbetrieb();
+    }),
+    el('p', 'klein', 'Ausgeblendet kann man die App nicht versehentlich wegwischen. „Beenden erzwingen“ stoppt sie trotzdem.'));
+}
 
 /* ---------- Start ---------- */
 $('#startform').onsubmit = async e => {
@@ -338,10 +355,13 @@ $('#startform').onsubmit = async e => {
   await Netz.anlegen(name);
   $('#willkommen').hidden = true; $('#app').hidden = false; zeigeKontakte();
   android?.einrichten();
+  if (android) dauerbetrieb();
 };
 (async () => {
   if (window.Notification && !android && Notification.permission === 'default') Notification.requestPermission();
   const da = await Netz.start(ereignis);
   $('#willkommen').hidden = da; $('#app').hidden = !da;
   if (da) zeigeKontakte();
+  // nach einem Update einmal zeigen
+  if (da && android?.akkuFrei && !merke.get('dauer')) { android.einrichten(); dauerbetrieb(); }
 })();
