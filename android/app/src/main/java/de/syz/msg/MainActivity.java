@@ -61,6 +61,31 @@ public class MainActivity extends Activity {
         setContentView(rahmen);
         listeAnwenden();
         if (Motor.klingelt) ueberSperre(true);
+        nimmGeteiltes(getIntent());
+    }
+
+    @Override protected void onNewIntent(Intent i) {
+        super.onNewIntent(i);
+        setIntent(i);
+        nimmGeteiltes(i);
+    }
+
+    /** Dateien oder Text, die eine andere App über „Teilen“ an SyZMsg geschickt hat. */
+    private void nimmGeteiltes(Intent i) {
+        if (i == null || i.getBooleanExtra("syz_gelesen", false)) return;
+        String a = i.getAction();
+        if (!Intent.ACTION_SEND.equals(a) && !Intent.ACTION_SEND_MULTIPLE.equals(a)) return;
+        i.putExtra("syz_gelesen", true);
+        java.util.LinkedHashSet<Uri> uris = new java.util.LinkedHashSet<>();
+        try {
+            Object roh = i.getExtras() == null ? null : i.getExtras().get(Intent.EXTRA_STREAM);
+            if (roh instanceof Uri) uris.add((Uri) roh);
+            else if (roh instanceof java.util.List) for (Object o : (java.util.List<?>) roh) if (o instanceof Uri) uris.add((Uri) o);
+            ClipData c = i.getClipData();
+            if (c != null) for (int n = 0; n < c.getItemCount(); n++) if (c.getItemAt(n).getUri() != null) uris.add(c.getItemAt(n).getUri());
+        } catch (Throwable ignoriert) { }
+        CharSequence text = i.getCharSequenceExtra(Intent.EXTRA_TEXT);
+        Motor.geteilt(this, uris, uris.isEmpty() && text != null ? text.toString() : null);
     }
 
     /** Auf Wunsch nicht in der Liste der offenen Apps zeigen, dann kann man sie nicht wegwischen. */
@@ -75,6 +100,7 @@ public class MainActivity extends Activity {
         Motor.sichtbar = true;
         web.onResume();
         web.evaluateJavascript("window.aktiv&&aktiv()", null);
+        web.evaluateJavascript("window.geteilt&&geteilt()", null);
     }
 
     @Override protected void onPause() { Motor.sichtbar = false; super.onPause(); }

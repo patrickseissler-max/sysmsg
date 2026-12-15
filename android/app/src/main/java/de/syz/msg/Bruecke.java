@@ -35,6 +35,9 @@ final class Bruecke {
 
     @JavascriptInterface public boolean sichtbar() { return Motor.sichtbar; }
 
+    /** Von anderen Apps geteilte Dateien oder Text als JSON, leer wenn nichts wartet. */
+    @JavascriptInterface public String geteilt() { return Motor.holeGeteiltes(c); }
+
     @JavascriptInterface public void benachrichtige(String titel, String text) {
         NotificationManager nm = c.getSystemService(NotificationManager.class);
         nm.createNotificationChannel(new NotificationChannel("nachricht", "Nachrichten", NotificationManager.IMPORTANCE_HIGH));

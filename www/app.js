@@ -52,6 +52,36 @@ function meldeDienst() {
   for (const k of Netz.kontakte.values()) namen[k.id] = { name: k.name, bild: k.bild || '' };
   android.anmelden(Netz.relay, 'syz' + Netz.id, JSON.stringify(namen));
 }
+/* ---------- Von anderen Apps geteilt (Android „Teilen“-Menü) ---------- */
+let teilt = false;
+window.geteilt = async () => {
+  if (!android?.geteilt || !Netz.id || teilt) return;
+  const roh = android.geteilt(); if (!roh) return;
+  const g = JSON.parse(roh), anzahl = (g.dateien || []).length;
+  if (!Netz.kontakte.size) { melde('Erst mit jemandem verbinden, dann kannst du teilen'); return; }
+  teilt = true;
+  const was = g.text && !anzahl ? 'Text' : anzahl === 1 ? g.dateien[0].name : anzahl + ' Dateien';
+  const knoepfe = [...Netz.kontakte.values()].map(k => {
+    const b = el('button', 'kontakt'); const mitte = el('span', 'mitte'); mitte.append(el('b', '', k.name));
+    b.append(avatar(k.name, k.bild), mitte);
+    b.onclick = async () => {
+      $('#dlg').close(); oeffnen(k.id); melde('Wird gesendet …');
+      try {
+        if (g.text && !anzahl) await Netz.sendeText(k.id, g.text);
+        const dateien = [];
+        for (const d of g.dateien || []) {
+          const r = await fetch('/__teilen/' + d.k); if (!r.ok) throw new Error('nicht lesbar');
+          dateien.push(new File([await r.blob()], d.name, { type: d.mime }));
+        }
+        await sendeDateien(dateien, k.id);
+      } catch (e) { melde('Teilen fehlgeschlagen: ' + (e.message || e)); }
+    };
+    return b;
+  });
+  const d = $('#dlg');
+  dialog('Senden an …', el('p', '', was), ...knoepfe);
+  d.addEventListener('close', () => { teilt = false; }, { once: true });
+};
 function aktiv() { Netz.wecken(); Netz.nachholen(); if (offen) Netz.gelesen(offen); }
 window.addEventListener('focus', aktiv);
 document.addEventListener('visibilitychange', () => { if (!document.hidden) aktiv(); });
@@ -370,7 +400,7 @@ $('#startform').onsubmit = async e => {
   if (window.Notification && !android && Notification.permission === 'default') Notification.requestPermission();
   const da = await Netz.start(ereignis);
   $('#willkommen').hidden = da; $('#app').hidden = !da;
-  if (da) zeigeKontakte();
+  if (da) { zeigeKontakte(); window.geteilt(); }
   // nach einem Update einmal zeigen
   if (da && android?.akkuFrei && !merke.get('dauer')) { android.einrichten(); dauerbetrieb(); }
 })();
