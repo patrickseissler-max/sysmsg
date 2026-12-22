@@ -7,7 +7,7 @@ Eigener Messenger für Android und Windows, ohne eigenen Server.
 [Windows](https://github.com/patrickseissler-max/sysmsg/releases/latest/download/SyZMsg-Setup.exe)
 
 - Verbinden per Einmal-Code (24 Stunden gültig)
-- Verbundene Geräte schicken Texte und Dateien direkt (WebRTC); ntfy.sh dient nur zum Verbindungsaufbau, für Anrufsignale und als Ersatzweg. Alles Ende-zu-Ende verschlüsselt
+- Verbundene Geräte schicken Texte und Dateien direkt (WebRTC). Aufbau und Ersatzweg über öffentliche MQTT-Vermittler (EMQX, HiveMQ) ohne Tageslimit; ntfy.sh nur als Ablage für nicht abgeholte Nachrichten. Alles Ende-zu-Ende verschlüsselt
 - Sprach- und Videoanrufe direkt zwischen den Geräten
 - Profilfoto, „Chat leeren“ und Löschen bei beiden Seiten
 - Fotos, Videos und Dateien direkt von Gerät zu Gerät (bis 1 GB, beide müssen online sein)

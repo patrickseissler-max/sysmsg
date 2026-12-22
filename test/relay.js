@@ -4,6 +4,7 @@ const send = (s, d) => s.res.write(`data: ${JSON.stringify(d)}\n\n`);
 http.createServer((req, res) => {
   const u = new URL(req.url, 'http://x'), teile = u.pathname.split('/').filter(Boolean);
   res.setHeader('Access-Control-Allow-Origin', '*');
+  if (req.method === 'POST' && process.env.VOLL) { res.statusCode = 429; return res.end(); }   // ntfy-Limit erreicht
   if (req.method === 'POST') {
     let b = ''; req.on('data', c => b += c); req.on('end', () => {
       if (Buffer.byteLength(b) > 4096) { res.statusCode = 413; console.log('ZU GROSS', b.length); return res.end(); }
@@ -18,3 +19,8 @@ http.createServer((req, res) => {
   }
   if (u.pathname === '/zahl') res.end(String(n));
 }).listen(8200, '127.0.0.1');
+
+// Nachbau der MQTT-Vermittler (braucht: npm i aedes@0 ws)
+const aedes = require('aedes')(), { WebSocketServer, createWebSocketStream } = require('ws');
+new WebSocketServer({ port: 8300, host: '127.0.0.1' }).on('connection', ws => aedes.handle(createWebSocketStream(ws)));
+require('net').createServer(aedes.handle).listen(8301, '127.0.0.1');

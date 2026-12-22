@@ -1,4 +1,5 @@
 // node test/e2e.js  (braucht playwright)
+// (relay.js braucht: npm i aedes@0 ws)
 const { chromium, devices } = require('playwright'), fs = require('fs'), path = require('path'), crypto = require('crypto'), cp = require('child_process');
 const sha = b => crypto.createHash('sha256').update(b).digest('hex');
 const wurzel = path.join(__dirname, '..', 'www'), tmp = fs.mkdtempSync('/tmp/syz-');

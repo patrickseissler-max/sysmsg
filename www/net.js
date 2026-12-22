@@ -1,11 +1,13 @@
 'use strict';
-/* SyZMsg-Netz: Verbundene Geräte reden über eine Direktverbindung (WebRTC). ntfy.sh dient nur
-   zum Verbindungsaufbau und als Ersatz, wenn es direkt nicht geht. Alles ist Ende-zu-Ende verschlüsselt,
-   es gibt keinen eigenen Server. */
+/* SyZMsg-Netz: Verbundene Geräte reden über eine Direktverbindung (WebRTC). Zum Verbindungsaufbau und als
+   Ersatzweg dienen öffentliche MQTT-Vermittler ohne Tageslimit (funk.js). ntfy.sh ist nur noch die Ablage
+   für Nachrichten, die gerade niemand abholen kann. Alles ist Ende-zu-Ende verschlüsselt. */
 const Netz = (() => {
   const TEST = localStorage.getItem('syz_relay');          // nur für Tests
   const RELAY = TEST || 'https://ntfy.sh';
   const ICE = TEST ? [] : [{ urls: 'stun:stun.l.google.com:19302' }, { urls: 'stun:stun.cloudflare.com:3478' }];
+  const BROKER = TEST ? [localStorage.getItem('syz_mqtt') || 'ws://127.0.0.1:8300']
+    : ['wss://broker.emqx.io:8084/mqtt', 'wss://broker.hivemq.com:8884/mqtt'];
   const MAX_DATEI = 1024 * 1024 * 1024;
   const enc = new TextEncoder(), dec = new TextDecoder();
 
@@ -55,32 +57,32 @@ const Netz = (() => {
     return crypto.subtle.deriveKey({ name: 'ECDH', public: fremd }, mein, { name: 'AES-GCM', length: 256 }, false, ['encrypt', 'decrypt']);
   }
 
-  /* ---------- Vermittler: senden ---------- */
-  let warteschlange = Promise.resolve(), pause = 0, problem = '';
+  /* ---------- Ablage ntfy: senden ---------- */
+  let warteschlange = Promise.resolve(), pause = 0;
   function veroeffentliche(topic, text) {
     const p = warteschlange.then(async () => {
       if (Date.now() < pause) return false;
       try {
         const r = await fetch(`${RELAY}/${topic}?firebase=no`, { method: 'POST', body: text, signal: AbortSignal.timeout(10000) });
-        if (r.status === 429) { pause = Date.now() + 60000; setzeProblem('ntfy.sh-Limit erreicht – es wird später erneut versucht'); return false; }
-        if (r.ok) setzeProblem('');
+        if (r.status === 429) { pause = Date.now() + 1800000; return false; }
         return r.ok;
       } catch { return false; }
     });
     warteschlange = p.catch(() => {});
     return p;
   }
-  function setzeProblem(p) { if (p !== problem) { problem = p; horcher('stand'); } }
-  const perRelay = async (k, obj) => { const art = obj.t === 'ruf' ? '.R' : obj.t === 'auflegen' ? '.E' : '';
-    return veroeffentliche('syz' + k.id, ich.id + '.' + await zu(k.key, obj) + art); };
-  // Direkt, wenn die Leitung steht, sonst über den Vermittler
+  const umschlag = async (k, obj) => ich.id + '.' + await zu(k.key, obj) + (obj.t === 'ruf' ? '.R' : obj.t === 'auflegen' ? '.E' : '');
+  const perFunk = async (k, obj) => funk.sende('syz' + k.id, await umschlag(k, obj));
+  const perAblage = async (k, obj) => veroeffentliche('syz' + k.id, await umschlag(k, obj));
+  // Direkt, wenn die Leitung steht, sonst über die Vermittler
   async function anKontakt(k, obj) {
     // Anrufe und Trennen immer auf beiden Wegen: nur so klingelt auch ein schlafendes Handy
     if (['ruf', 'abheben', 'auflegen', 'tschuess'].includes(obj.t)) {
-      const r = await perRelay(k, obj);
+      const r = await perFunk(k, obj);
+      if (obj.t === 'tschuess') perAblage(k, obj);
       return direkt(k, obj) || r;
     }
-    return direkt(k, obj) || perRelay(k, obj);
+    return direkt(k, obj) || perFunk(k, obj);
   }
 
   /* ---------- Direktverbindung je Kontakt ---------- */
@@ -133,13 +135,13 @@ const Netz = (() => {
     const laeuft = leitungen.get(k.id);
     if (laeuft && Date.now() - laeuft.seit < 20000) return warteKurz(laeuft);
     const v = versuche.get(k.id) || { zuletzt: 0, anzahl: 0 };
-    if (Date.now() - v.zuletzt < Math.min(30000 * 2 ** v.anzahl, 1800000) || Date.now() < pause) return false;
+    if (!funk.online || Date.now() - v.zuletzt < Math.min(30000 * 2 ** v.anzahl, 1800000)) return false;
     versuche.set(k.id, { zuletzt: Date.now(), anzahl: v.anzahl + 1 });
     const l = neueLeitung(k, hex(zufall(4)));
     try {
       await l.pc.setLocalDescription(await l.pc.createOffer());
       await eisFertig(l.pc);
-      if (leitungen.get(k.id) !== l || !await perRelay(k, { t: 'lan', nr: l.nr, sdp: l.pc.localDescription.sdp })) return false;
+      if (leitungen.get(k.id) !== l || !await perFunk(k, { t: 'lan', nr: l.nr, sdp: l.pc.localDescription.sdp })) return false;
     } catch { return false; }
     return warteKurz(l);
   }
@@ -152,7 +154,7 @@ const Netz = (() => {
       await l.pc.setRemoteDescription({ type: 'offer', sdp: m.sdp });
       await l.pc.setLocalDescription(await l.pc.createAnswer());
       await eisFertig(l.pc);
-      if (leitungen.get(k.id) === l) await perRelay(k, { t: 'lan2', nr: l.nr, sdp: l.pc.localDescription.sdp });
+      if (leitungen.get(k.id) === l) await perFunk(k, { t: 'lan2', nr: l.nr, sdp: l.pc.localDescription.sdp });
     } catch (e) { console.warn('Leitung', e); }
   }
   async function leitungsAntwort(k, m) {
@@ -162,40 +164,55 @@ const Netz = (() => {
   const verbindeAlle = () => { for (const k of kontakte.values()) verbindeDirekt(k); };
 
   /* ---------- Vermittler: empfangen ---------- */
-  let quelle = null, lebt = 0, verbunden = false, eingang = Promise.resolve();
+  let quelle = null, lebt = 0, verbunden = false, eingang = Promise.resolve(), funk = null;
+  const themen = () => ['syz' + ich.id, ...(ich.einladung ? [ich.einladung.topic] : [])];
+  // Ablage: was liegen blieb, während niemand da war
   function lauschen() {
     quelle?.close();
-    const themen = ['syz' + ich.id, ...(ich.einladung ? [ich.einladung.topic] : [])];
+    funk.abonnieren();
     const seit = ich.seit ? ich.seit - 60 : '12h';
-    quelle = new EventSource(`${RELAY}/${themen.join(',')}/sse?since=${seit}`);
+    quelle = new EventSource(`${RELAY}/${themen().join(',')}/sse?since=${seit}`);
     lebt = Date.now();
-    const da = () => { lebt = Date.now(); if (!verbunden) { verbunden = true; horcher('stand'); nachholen(); } };
+    const da = () => { lebt = Date.now(); };
     quelle.onopen = da;
     quelle.addEventListener('keepalive', da);
     quelle.onmessage = e => {
       da();
       let d; try { d = JSON.parse(e.data); } catch { return; }
       if (d.event && d.event !== 'message') return;
-      eingang = eingang.then(() => empfange(d)).catch(err => console.warn('Empfang', err));
+      nimmAn(d.id, d.message, d.time, true);
     };
-    quelle.onerror = () => { if (verbunden) { verbunden = false; horcher('stand'); } };
+  }
+  const nimmAn = (kennung, text, zeit, abgelegt) => {
+    eingang = eingang.then(() => empfange(kennung, text, zeit, abgelegt)).catch(err => console.warn('Empfang', err));
+  };
+  function funkStart() {
+    funk = Funk(BROKER, themen, (thema, text) => nimmAn(text, text, Date.now() / 1000), () => {
+      const da = funk.online;
+      if (da === verbunden) return;
+      verbunden = da; horcher('stand');
+      if (da) setTimeout(nachholen, 300);
+    });
+    funk.start();
   }
 
-  // ntfy liefert nach dem Neuverbinden manches doppelt
+  // beide Vermittler liefern dasselbe, und ntfy nach dem Neuverbinden manches doppelt
   const gesehen = new Set();
-  async function empfange(d) {
-    if (gesehen.has(d.id)) return;
-    gesehen.add(d.id);
-    const [von, rest] = String(d.message || '').split('.');
+  async function empfange(kennung, text, zeit, abgelegt) {
+    if (gesehen.has(kennung)) return;
+    if (gesehen.size > 3000) gesehen.clear();
+    gesehen.add(kennung);
+    const [von, rest] = String(text || '').split('.');
     if (!rest) return;
     if (von === 'i') await einladungsPost(rest);
     else {
       const k = kontakte.get(von);
       if (!k) return;
       let m; try { m = await auf(k.key, rest); } catch { return; }
-      await post(k, m, d.time);
+      await post(k, m, zeit);
     }
-    if (d.time > (ich.seit || 0)) { ich.seit = d.time; await schreib('kv', ich, 'ich'); }
+    // nur die Zeit der Ablage merken, sonst würde dort Liegendes übersprungen
+    if (abgelegt && zeit > (ich.seit || 0)) { ich.seit = zeit; await schreib('kv', ich, 'ich'); }
   }
 
   /* ---------- Verbinden per Code ---------- */
@@ -214,8 +231,10 @@ const Netz = (() => {
     if (ich.einladung?.topic === e.topic) throw new Error('Das ist dein eigener Code. Gib ihn der anderen Person.');
     ich.beitritt = { key: e.key, bis: Date.now() + 86400000 };
     await schreib('kv', ich, 'ich');
-    const ok = await veroeffentliche(e.topic, 'i.' + await zu(e.key, { t: 'hallo', id: ich.id, name: ich.name, pub: ich.pub }));
-    if (!ok) throw new Error('Keine Verbindung zum Internet oder ntfy.sh-Limit erreicht.');
+    for (let i = 0; i < 20 && !funk.online; i++) await new Promise(ok => setTimeout(ok, 500));
+    const hallo = 'i.' + await zu(e.key, { t: 'hallo', id: ich.id, name: ich.name, pub: ich.pub });
+    const ok = await funk.sende(e.topic, hallo, true) || await veroeffentliche(e.topic, hallo);
+    if (!ok) throw new Error('Keine Verbindung. Bitte prüfe das Internet und versuche es noch einmal.');
   }
   async function einladungsPost(text) {
     for (const art of ['einladung', 'beitritt']) {
@@ -227,8 +246,12 @@ const Netz = (() => {
       if (art === 'beitritt' && m.t !== 'willkommen') return;
       const k = { id: m.id, name: String(m.name).slice(0, 30), key: await gemeinsam(m.pub), seit: Date.now(), aktiv: Date.now() };
       kontakte.set(k.id, k); await schreib('kontakte', k, k.id);
+      funk.sende(art === 'einladung' ? e.topic : 'syz' + ich.id, '', true);   // Liegengebliebenes entfernen
       ich[art] = null; await schreib('kv', ich, 'ich');
-      if (art === 'einladung') await veroeffentliche('syz' + k.id, 'i.' + await zu(e.key, { t: 'willkommen', id: ich.id, name: ich.name, pub: ich.pub }));
+      if (art === 'einladung') {
+        const w = 'i.' + await zu(e.key, { t: 'willkommen', id: ich.id, name: ich.name, pub: ich.pub });
+        if (!await funk.sende('syz' + k.id, w, true)) await veroeffentliche('syz' + k.id, w);
+      }
       horcher('verbunden', k.id);
       if (ich.bild) await schickeBild(k.id);
       return;
@@ -247,14 +270,25 @@ const Netz = (() => {
     m.zuletzt = Date.now();
     if (!steht(k.id)) await verbindeDirekt(k);
     const leitung = steht(k.id) ? leitungen.get(k.id) : null;
-    if (await anKontakt(k, paket(m)) && m.stand === 'wartet') m.stand = 'gesendet';
-    // Keine Bestätigung über die Leitung: sie ist tot, also über den Vermittler
-    if (leitung) setTimeout(() => {
-      const n = nachrichten.get(m.id);
-      if (!n || n.stand === 'da' || n.stand === 'gelesen' || leitungen.get(k.id) !== leitung) return;
-      trennLeitung(k.id); perRelay(k, paket(n));
-    }, 8000);
+    await anKontakt(k, paket(m));
     if (nachrichten.has(m.id)) { await speichere(m); horcher('msg', m.kontakt); }
+    setTimeout(() => nachfassen(k, m.id, leitung), 8000);
+  }
+  const offenNoch = id => { const n = nachrichten.get(id); return n && n.stand !== 'da' && n.stand !== 'gelesen' ? n : null; };
+  // Keine Bestätigung: tote Leitung kappen, noch einmal funken, sonst in die Ablage
+  async function nachfassen(k, id, leitung) {
+    let n = offenNoch(id);
+    if (!n || !kontakte.has(k.id)) return;
+    if (leitung && leitungen.get(k.id) === leitung) {
+      trennLeitung(k.id); await perFunk(k, paket(n));
+      await new Promise(ok => setTimeout(ok, 4000));
+      if (!(n = offenNoch(id))) return;
+    }
+    const jetzt = Date.now();
+    if (jetzt - (n.abgelegt || 0) < 11 * 3600000 || jetzt - (n.ablageVersuch || 0) < 600000) return;
+    n.ablageVersuch = jetzt;
+    if (await perAblage(k, paket(n))) { n.abgelegt = jetzt; if (n.stand === 'wartet') n.stand = 'gesendet'; }
+    if (nachrichten.has(id)) { await speichere(n); horcher('msg', n.kontakt); }
   }
   const unterwegs = new Set();
   function sicherSenden(m) {
@@ -262,13 +296,13 @@ const Netz = (() => {
     unterwegs.add(m.id);
     uebertrage(m).finally(() => unterwegs.delete(m.id));
   }
-  // Unbestätigtes erneut senden: nie Gesendetes sofort, sonst nur selten (Tageslimit!)
+  // Unbestätigtes erneut senden
   function offenes(kontakt) {
     const jetzt = Date.now();
     for (const m of nachrichten.values()) {
       if (!m.ich || m.lokal || m.stand === 'da' || m.stand === 'gelesen' || (kontakt && m.kontakt !== kontakt)) continue;
       const alter = jetzt - (m.zuletzt || 0);
-      if (m.stand === 'wartet' ? alter > 15000 : alter > (kontakt ? 120000 : 11 * 3600000)) sicherSenden(m);
+      if (alter > (m.stand === 'wartet' ? 60000 : kontakt ? 120000 : 11 * 3600000)) sicherSenden(m);
     }
   }
   // lange Texte teilen, weil ntfy höchstens 4 KB pro Nachricht erlaubt
@@ -552,11 +586,11 @@ const Netz = (() => {
   }
 
   /* ---------- Start und Pflege ---------- */
-  // Verbindung erneuern, wenn sie still geworden ist oder eine Nachricht nicht ankam
-  function wecken(id) {
+  // Verbindungen erneuern, wenn sie still geworden sind
+  function wecken() {
     if (!ich) return;
-    if (!id) { if (Date.now() - lebt > 50000) lauschen(); return; }
-    setTimeout(() => { if (!gesehen.has(id)) lauschen(); }, 1500);
+    funk.wecken();
+    if (Date.now() - lebt > 50000) lauschen();
   }
   function nachholen() {
     verbindeAlle();
@@ -564,6 +598,7 @@ const Netz = (() => {
     for (const n of nachrichten.values()) if (!n.ich && n.datei && n.dstand === 'wartet' && Date.now() - (n.versucht || 0) > 60000) hole(n);
   }
   function takt() {
+    funk.wecken();
     if (Date.now() - lebt > 100000) lauschen();
     offenes();
     for (const n of nachrichten.values()) {
@@ -582,10 +617,10 @@ const Netz = (() => {
     return !!ich;
   }
   function los() {
-    lauschen(); setInterval(takt, 20000); setTimeout(nachholen, 1500);
+    funkStart(); lauschen(); setInterval(takt, 20000); setTimeout(nachholen, 1500);
     window.addEventListener('online', () => {   // neues Netz: alte Leitungen sind wertlos
       for (const id of [...leitungen.keys()]) trennLeitung(id);
-      versuche.clear(); lauschen(); setTimeout(verbindeAlle, 1500);
+      versuche.clear(); funk.start(); lauschen(); setTimeout(verbindeAlle, 1500);
     });
     navigator.storage?.persist?.();
   }
@@ -605,6 +640,6 @@ const Netz = (() => {
     datei: id => lies('blobs', id),
     erneut: id => { const n = nachrichten.get(id); if (n) { n.versucht = 0; hole(n); } },
     kontakte, nachrichten, fortschritt,
-    get name() { return ich?.name || ''; }, get online() { return verbunden; }, get problem() { return problem; }, direktMit: steht,
+    get name() { return ich?.name || ''; }, get online() { return verbunden; }, get problem() { return ''; }, direktMit: steht,
   };
 })();

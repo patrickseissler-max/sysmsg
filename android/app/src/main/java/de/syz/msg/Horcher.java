@@ -27,6 +27,12 @@ final class Horcher extends Thread {
     private volatile boolean ende;
     private Runnable stille;
 
+    /** Die Vermittler ohne Tageslimit, dieselben wie in net.js. */
+    private static final String[] FUNK = {"broker.emqx.io", "broker.hivemq.com"};
+    private final Mqtt[] funk = {new Mqtt(), new Mqtt()};
+    private final Thread[] funker = new Thread[FUNK.length];
+    private String zuletzt = "";
+
     private Horcher(Context c) { this.c = c; }
 
     static synchronized void starte(Context c) {
@@ -40,6 +46,8 @@ final class Horcher extends Thread {
         if (laeuft != null) {
             laeuft.ende = true;
             laeuft.interrupt();
+            for (Thread t : laeuft.funker) if (t != null) t.interrupt();
+            for (Mqtt m : laeuft.funk) new Thread(m::schliesse).start();
             HttpURLConnection v = laeuft.verbindung;
             if (v != null) new Thread(v::disconnect).start();
             laeuft = null;
@@ -49,6 +57,7 @@ final class Horcher extends Thread {
 
     @Override public void run() {
         SharedPreferences p = c.getSharedPreferences("syz", Context.MODE_PRIVATE);
+        for (int i = 0; i < FUNK.length; i++) starteFunk(p, i);
         int warte = 2000;
         while (!ende) {
             String relay = p.getString("relay", ""), thema = p.getString("thema", "");
@@ -74,16 +83,43 @@ final class Horcher extends Thread {
         }
     }
 
+    private void starteFunk(SharedPreferences p, int i) {
+        funker[i] = new Thread(() -> {
+            int[] warte = {2000};
+            while (!ende) {
+                String thema = p.getString("thema", "");
+                if (thema.isEmpty()) return;
+                try {
+                    funk[i].hoere(FUNK[i], 8883, true, "syzmsg1/" + thema, () -> warte[0] = 2000, (inhalt, alt) -> {
+                        if (!alt) melde(inhalt, System.currentTimeMillis() / 1000);
+                    });
+                } catch (Exception e) {
+                    Log.i("SyZMsg", "Funk wird erneuert: " + e.getClass().getSimpleName());
+                }
+                try { Thread.sleep(warte[0]); } catch (InterruptedException e) { return; }
+                warte[0] = Math.min(warte[0] * 2, 60000);
+            }
+        });
+        funker[i].start();
+    }
+
     private void empfange(SharedPreferences p, JSONObject d) {
         String id = d.optString("id");
         if (id.equals(p.getString("letzte", ""))) return;
         long zeit = d.optLong("time");
         p.edit().putString("letzte", id).putLong("gehoert", zeit).apply();
-        // kurz wach halten, bis die Oberfläche die Nachricht verarbeitet hat
-        c.getSystemService(PowerManager.class).newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "syzmsg:nachricht").acquire(10000);
-        Motor.wecke(id.replaceAll("[^A-Za-z0-9]", ""));
+        melde(d.optString("message"), zeit);
+    }
 
-        String[] teile = d.optString("message").split("\\.");
+    /** Eine Nachricht von irgendeinem Vermittler: Oberfläche wecken, bei Anruf klingeln. */
+    private synchronized void melde(String nachricht, long zeit) {
+        if (nachricht.equals(zuletzt)) return;   // beide Vermittler liefern dasselbe
+        zuletzt = nachricht;
+        SharedPreferences p = c.getSharedPreferences("syz", Context.MODE_PRIVATE);
+        c.getSystemService(PowerManager.class).newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "syzmsg:nachricht").acquire(10000);
+        Motor.wecke("");
+
+        String[] teile = nachricht.split("\\.");
         if (teile.length != 3 || System.currentTimeMillis() / 1000 - zeit > 45) return;
         try {
             JSONObject k = new JSONObject(p.getString("namen", "{}")).optJSONObject(teile[0]);

@@ -2,7 +2,7 @@
 <html lang="de">
 <head>
 <meta charset="utf-8">
-<meta http-equiv="Content-Security-Policy" content="default-src 'self' file:; img-src 'self' file: blob: data:; media-src 'self' file: blob: mediastream:; connect-src https: http://127.0.0.1:*; style-src 'self' file: 'unsafe-inline'">
+<meta http-equiv="Content-Security-Policy" content="default-src 'self' file:; img-src 'self' file: blob: data:; media-src 'self' file: blob: mediastream:; connect-src https: wss: http://127.0.0.1:* ws://127.0.0.1:*; style-src 'self' file: 'unsafe-inline'">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, interactive-widget=resizes-content">
 <meta name="theme-color" content="#0e1116">
 <title>SyZMsg</title>
@@ -77,6 +77,7 @@
 </dialog>
 <dialog id="gross"><div id="g-inhalt"></div><div class="reihe"><button id="g-laden">Speichern</button><button id="g-zu" class="haupt">Schließen</button></div></dialog>
 <div id="meldung" hidden></div>
+<script src="funk.js"></script>
 <script src="net.js"></script>
 <script src="app.js"></script>
 <script src="anruf.js"></script>
