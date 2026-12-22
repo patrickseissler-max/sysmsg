@@ -1,6 +1,7 @@
 'use strict';
-/* SyZMsg-Netz: Texte laufen Ende-zu-Ende verschlüsselt über ntfy.sh,
-   Dateien direkt von Gerät zu Gerät (WebRTC). Es gibt keinen eigenen Server. */
+/* SyZMsg-Netz: Verbundene Geräte reden über eine Direktverbindung (WebRTC). ntfy.sh dient nur
+   zum Verbindungsaufbau und als Ersatz, wenn es direkt nicht geht. Alles ist Ende-zu-Ende verschlüsselt,
+   es gibt keinen eigenen Server. */
 const Netz = (() => {
   const TEST = localStorage.getItem('syz_relay');          // nur für Tests
   const RELAY = TEST || 'https://ntfy.sh';
@@ -70,8 +71,95 @@ const Netz = (() => {
     return p;
   }
   function setzeProblem(p) { if (p !== problem) { problem = p; horcher('stand'); } }
-  async function anKontakt(k, obj) { const art = obj.t === 'ruf' ? '.R' : obj.t === 'auflegen' ? '.E' : '';
-    return veroeffentliche('syz' + k.id, ich.id + '.' + await zu(k.key, obj) + art); }
+  const perRelay = async (k, obj) => { const art = obj.t === 'ruf' ? '.R' : obj.t === 'auflegen' ? '.E' : '';
+    return veroeffentliche('syz' + k.id, ich.id + '.' + await zu(k.key, obj) + art); };
+  // Direkt, wenn die Leitung steht, sonst über den Vermittler
+  async function anKontakt(k, obj) {
+    // Anrufe und Trennen immer auf beiden Wegen: nur so klingelt auch ein schlafendes Handy
+    if (['ruf', 'abheben', 'auflegen', 'tschuess'].includes(obj.t)) {
+      const r = await perRelay(k, obj);
+      return direkt(k, obj) || r;
+    }
+    return direkt(k, obj) || perRelay(k, obj);
+  }
+
+  /* ---------- Direktverbindung je Kontakt ---------- */
+  const leitungen = new Map(), versuche = new Map();
+  const steht = id => leitungen.get(id)?.kanal?.readyState === 'open';
+  function direkt(k, obj) {
+    if (!steht(k.id)) return false;
+    try { leitungen.get(k.id).kanal.send(JSON.stringify(obj)); return true; } catch { trennLeitung(k.id); return false; }
+  }
+  function trennLeitung(id) {
+    const l = leitungen.get(id);
+    if (!l) return;
+    leitungen.delete(id); clearInterval(l.uhr); l.pc.close(); l.fertig(false); horcher('stand');
+  }
+  function neueLeitung(k, nr) {
+    trennLeitung(k.id);
+    const pc = new RTCPeerConnection({ iceServers: ICE });
+    const l = { pc, nr, seit: Date.now(), lebt: Date.now() };
+    l.bereit = new Promise(ok => l.fertig = ok);
+    leitungen.set(k.id, l);
+    l.kanal = pc.createDataChannel('syz', { negotiated: true, id: 0 });
+    const meine = () => leitungen.get(k.id) === l;
+    l.kanal.onopen = () => {
+      if (!meine()) return;
+      l.seit = l.lebt = Date.now(); versuche.delete(k.id); l.fertig(true); horcher('stand');
+      // Liegengebliebenes kostet jetzt nichts mehr: sofort nachholen
+      for (const m of nachrichten.values()) if (m.kontakt === k.id && m.ich && !m.lokal && m.stand !== 'da' && m.stand !== 'gelesen') sicherSenden(m);
+      for (const n of nachrichten.values()) if (n.kontakt === k.id && !n.ich && n.datei && n.dstand === 'wartet') hole(n);
+    };
+    l.kanal.onmessage = e => {
+      if (!meine()) return;
+      l.lebt = Date.now();
+      if (e.data === '.') return;
+      let m; try { m = JSON.parse(e.data); } catch { return; }
+      eingang = eingang.then(() => kontakte.has(k.id) && post(k, m, Date.now() / 1000, true)).catch(err => console.warn('Direkt', err));
+    };
+    l.kanal.onclose = () => { if (meine()) trennLeitung(k.id); };
+    pc.onconnectionstatechange = () => { if (meine() && ['failed', 'closed'].includes(pc.connectionState)) trennLeitung(k.id); };
+    l.uhr = setInterval(() => {
+      if (l.kanal.readyState !== 'open') { if (Date.now() - l.seit > 25000) trennLeitung(k.id); return; }
+      if (Date.now() - l.lebt > 90000) return trennLeitung(k.id);
+      try { l.kanal.send('.'); } catch { trennLeitung(k.id); }
+    }, 20000);
+    return l;
+  }
+  const warteKurz = l => Promise.race([l.bereit, new Promise(ok => setTimeout(() => ok(false), 6000))]);
+  // Aufbau anstoßen. Jeder Versuch kostet eine Vermittler-Nachricht, deshalb mit wachsendem Abstand.
+  async function verbindeDirekt(k) {
+    if (steht(k.id)) return true;
+    const laeuft = leitungen.get(k.id);
+    if (laeuft && Date.now() - laeuft.seit < 20000) return warteKurz(laeuft);
+    const v = versuche.get(k.id) || { zuletzt: 0, anzahl: 0 };
+    if (Date.now() - v.zuletzt < Math.min(30000 * 2 ** v.anzahl, 1800000) || Date.now() < pause) return false;
+    versuche.set(k.id, { zuletzt: Date.now(), anzahl: v.anzahl + 1 });
+    const l = neueLeitung(k, hex(zufall(4)));
+    try {
+      await l.pc.setLocalDescription(await l.pc.createOffer());
+      await eisFertig(l.pc);
+      if (leitungen.get(k.id) !== l || !await perRelay(k, { t: 'lan', nr: l.nr, sdp: l.pc.localDescription.sdp })) return false;
+    } catch { return false; }
+    return warteKurz(l);
+  }
+  async function leitungsAngebot(k, m) {
+    const mein = leitungen.get(k.id);
+    // Beide gleichzeitig angeboten: das Angebot mit der kleineren Kennung gilt
+    if (mein && !steht(k.id) && mein.pc.signalingState !== 'stable' && ich.id < k.id && Date.now() - mein.seit < 20000) return;
+    const l = neueLeitung(k, m.nr);
+    try {
+      await l.pc.setRemoteDescription({ type: 'offer', sdp: m.sdp });
+      await l.pc.setLocalDescription(await l.pc.createAnswer());
+      await eisFertig(l.pc);
+      if (leitungen.get(k.id) === l) await perRelay(k, { t: 'lan2', nr: l.nr, sdp: l.pc.localDescription.sdp });
+    } catch (e) { console.warn('Leitung', e); }
+  }
+  async function leitungsAntwort(k, m) {
+    const l = leitungen.get(k.id);
+    if (l && l.nr === m.nr && l.pc.signalingState === 'have-local-offer') await l.pc.setRemoteDescription({ type: 'answer', sdp: m.sdp });
+  }
+  const verbindeAlle = () => { for (const k of kontakte.values()) verbindeDirekt(k); };
 
   /* ---------- Vermittler: empfangen ---------- */
   let quelle = null, lebt = 0, verbunden = false, eingang = Promise.resolve();
@@ -157,7 +245,15 @@ const Netz = (() => {
     const k = kontakte.get(m.kontakt);
     if (!k) return;
     m.zuletzt = Date.now();
+    if (!steht(k.id)) await verbindeDirekt(k);
+    const leitung = steht(k.id) ? leitungen.get(k.id) : null;
     if (await anKontakt(k, paket(m)) && m.stand === 'wartet') m.stand = 'gesendet';
+    // Keine Bestätigung über die Leitung: sie ist tot, also über den Vermittler
+    if (leitung) setTimeout(() => {
+      const n = nachrichten.get(m.id);
+      if (!n || n.stand === 'da' || n.stand === 'gelesen' || leitungen.get(k.id) !== leitung) return;
+      trennLeitung(k.id); perRelay(k, paket(n));
+    }, 8000);
     if (nachrichten.has(m.id)) { await speichere(m); horcher('msg', m.kontakt); }
   }
   const unterwegs = new Set();
@@ -263,6 +359,7 @@ const Netz = (() => {
   }
   async function entferne(kontakt) {
     for (const m of [...nachrichten.values()]) if (m.kontakt === kontakt) await loescheLokal(m);
+    trennLeitung(kontakt);
     kontakte.delete(kontakt); await weg('kontakte', kontakt);
     horcher('getrennt', kontakt);
   }
@@ -272,7 +369,17 @@ const Netz = (() => {
     await entferne(kontakt);
   }
 
-  async function post(k, m, zeit) {
+  const signale = new Set();   // Anrufsignale kommen auf beiden Wegen, nur einmal verarbeiten
+  async function post(k, m, zeit, istDirekt) {
+    if (m.t === 'lan') { if (Date.now() / 1000 - zeit < 60) leitungsAngebot(k, m); return; }
+    if (m.t === 'lan2') return leitungsAntwort(k, m);
+    // Schickt die Gegenseite Nachrichten über den Vermittler, ist unsere Leitung für sie tot
+    if (!istDirekt && ['msg', 'del', 'leeren', 'bild'].includes(m.t) && steht(k.id) && Date.now() - leitungen.get(k.id).seit > 15000) trennLeitung(k.id);
+    if (['ruf', 'abheben', 'auflegen'].includes(m.t)) {
+      const s = m.t + m.rid;
+      if (signale.has(s)) return;
+      signale.add(s);
+    }
     k.aktiv = Math.max(k.aktiv || 0, zeit * 1000); await schreib('kontakte', k, k.id);
     const id = typeof m.id === 'string' && /^[0-9a-f]{24}$/.test(m.id) ? m.id : null;
     const vorhanden = id && nachrichten.get(id);
@@ -320,6 +427,12 @@ const Netz = (() => {
     else if (m.t === 'fehlt' && vorhanden && !vorhanden.ich && vorhanden.dstand !== 'da') { vorhanden.dstand = 'fehlt'; await speichere(vorhanden); horcher('msg', k.id); }
     // Lebenszeichen: Gelegenheit, Liegengebliebenes nachzuholen
     offenes(k.id);
+    // Die Gegenseite ist erreichbar: Leitung aufbauen
+    if (!istDirekt && !steht(k.id) && kontakte.has(k.id)) {
+      const v = versuche.get(k.id);
+      if (v) v.anzahl = Math.min(v.anzahl, 1);
+      setTimeout(() => kontakte.has(k.id) && verbindeDirekt(k), 500);
+    }
     for (const n of nachrichten.values()) if (n.kontakt === k.id && !n.ich && n.datei && n.dstand === 'wartet' && Date.now() - (n.versucht || 0) > 60000) hole(n);
   }
 
@@ -446,6 +559,7 @@ const Netz = (() => {
     setTimeout(() => { if (!gesehen.has(id)) lauschen(); }, 1500);
   }
   function nachholen() {
+    verbindeAlle();
     offenes();
     for (const n of nachrichten.values()) if (!n.ich && n.datei && n.dstand === 'wartet' && Date.now() - (n.versucht || 0) > 60000) hole(n);
   }
@@ -469,7 +583,10 @@ const Netz = (() => {
   }
   function los() {
     lauschen(); setInterval(takt, 20000); setTimeout(nachholen, 1500);
-    window.addEventListener('online', lauschen);
+    window.addEventListener('online', () => {   // neues Netz: alte Leitungen sind wertlos
+      for (const id of [...leitungen.keys()]) trennLeitung(id);
+      versuche.clear(); lauschen(); setTimeout(verbindeAlle, 1500);
+    });
     navigator.storage?.persist?.();
   }
   async function anlegen(name) {
@@ -488,6 +605,6 @@ const Netz = (() => {
     datei: id => lies('blobs', id),
     erneut: id => { const n = nachrichten.get(id); if (n) { n.versucht = 0; hole(n); } },
     kontakte, nachrichten, fortschritt,
-    get name() { return ich?.name || ''; }, get online() { return verbunden; }, get problem() { return problem; },
+    get name() { return ich?.name || ''; }, get online() { return verbunden; }, get problem() { return problem; }, direktMit: steht,
   };
 })();

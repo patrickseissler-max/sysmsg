@@ -118,7 +118,7 @@ function kopf() {
   const k = Netz.kontakte.get(offen); if (!k) return;
   $('#c-name').textContent = k.name;
   $('#c-bild').replaceChildren(avatar(k.name, k.bild));
-  $('#c-status').textContent = !Netz.online ? 'keine Verbindung …'
+  $('#c-status').textContent = Netz.direktMit(k.id) ? '⚡ direkt verbunden' : !Netz.online ? 'keine Verbindung …'
     : 'zuletzt aktiv ' + new Date(k.aktiv).toLocaleString('de-DE', { day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' });
 }
 
